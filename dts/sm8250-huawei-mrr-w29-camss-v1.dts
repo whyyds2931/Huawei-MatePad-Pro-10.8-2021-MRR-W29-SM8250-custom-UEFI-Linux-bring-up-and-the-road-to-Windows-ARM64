@@ -19,6 +19,16 @@
 #include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios.dts"
 
 &camcc { status = "okay"; };
-&camss { status = "okay"; };
+&camss {
+	status = "okay";
+	/* v-cam6: this board has no SM8250 interconnect provider (its
+	 * driver must stay disabled), so camss must not request an ICC
+	 * path: devm_of_icc_get() returned -EPROBE_DEFER and pinned
+	 * qcom-camss in deferred probe forever.
+	 */
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
 &cci0 { status = "okay"; };
 &camera_wide_vana { status = "okay"; };
+

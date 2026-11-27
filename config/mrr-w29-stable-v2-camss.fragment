@@ -57,4 +57,6 @@ CONFIG_SM_CAMCC_8250=y
 CONFIG_REGULATOR_QCOM_REFGEN=y
 # display: the OTM1901A panel driver has no MODULE_LICENSE(), built-in only
 CONFIG_DRM_PANEL_AUO_OTM1901A=y
+# backlight: DT uses kinetic,ktz8866 at i2c-11 0x11 (this is the brightness channel)
+CONFIG_BACKLIGHT_KTZ8866=y
 

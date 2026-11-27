@@ -192,3 +192,42 @@ CCI 现在能起来（`ac4f000.cci -> i2c-qcom-cci`），`camcc` 也绑定，但
 - ✅ DOVDD：`pm8150a_l1` 1.8V（`regulator-always-on`）
 
 → 下一步给 DT 加两级 fixed regulator（48→49 串联，vin 取 `vreg_l3c_1p2`），sensor 的 `dvdd-supply` 指到第二级；这一步和背光 RT8555 驱动一起编进同一版内核再刷。
+
+## §13 v-cam5 / v-cam6：黑屏回归修复 + 相机链路打通到 CCI
+
+**v-cam5（已验证）**：把 `CONFIG_BACKLIGHT_KTZ8866=y` 加进 fragment，与 DVDD 两级开关一起编入。
+开机实测：
+- `/sys/class/backlight/ktz8866-backlight` 出现，max_brightness=2047，当前 1515；
+- `11-0011` 绑定到 i2c 驱动 `ktz8866`；
+- `card1 DRIVER=msm_dpu`，`ae94000.dsi.0 -> panel-auo-otm1901a`；
+即亮度通道恢复，桌面/背光不再是黑屏。
+
+**v-cam6（已验证到 /dev/media0）**：两个相机死结：
+1. `drivers/media/i2c/ov13b10.c` 是 ACPI-only 驱动（只有 acpi_match_table，没有 of_match_table），
+   CCI 建出来的 i2c client 名是 "camera"，永远不匹配 → 传感器 probe 根本没跑过。
+   已在驱动里补 `ov13b10_of_match`（`ovti,ov13b10`）。
+2. `camss@ac6a000` 的 `interconnects` 在本板（无 SM8250 ICC provider，驱动必须禁用）上
+   `devm_of_icc_get()` 返回 -EPROBE_DEFER，camss 永远 deferred（"error finding src node" 出自
+   `drivers/interconnect/core.c:525`）。已在 camss-v1 顶层 DTS 的 `&camss` 里
+   `/delete-property/ interconnects; /delete-property/ interconnect-names;`。
+开机实测：`devices_deferred` 里 camss 消失，`/dev/media0`、`/dev/video*` 出现，
+`20-0010`（OV13B10）开始 probe，报 `failed to find sensor: -5`。
+
+**CCI 仍超时（未解）**：`i2c-qcom-cci ac4f000.cci: master 0 queue 0/1 timeout`，
+即 `cci_run_queue` 等 IRQ 超时（不是 NACK），读/写都一样。已排除：
+- CCI 引脚：官方 DTB 与 sm8250.dtsi 都是 gpio101/102 + bias-pull-up，实测 pads `func1 pull up` 正常；
+- runtime PM：`power/control=on` 强制 active 后依然超时；
+- CCI 复位：probe 与 unbind/bind 后立即访问仍超时（复位链路本身能收到 IRQ）。
+
+**DVDD 接线纠错（v-cam7）**：从设备里 dump 出来的官方 `out/_tmp/MRR-W29.DTB` 反编译可见：
+`camera@10` 的 `dvdd-supply` 指向 `vreg_l3c_1p2`（PMIC LDO3），不是 GPIO48/49 两级开关；
+而且官方 DT 里 **gpio48/49 是 QUP16 的 I2C/SPI 引脚**（`qup-i2c16` / `qup-spi16-data-clk` 状态）。
+也就是说 v-cam5 按厂商 msm-4.19 dtsi 加的 `camera_dvdd_sw(48)->camera_rear_dvdd(49)` 会和 QUP16 抢引脚，
+DVDD 反而可能根本没上电（实测 gpio48/49 是 `func1`，不是 gpio 输出）。
+v-cam7 已改回 `dvdd-supply = <&vreg_l3c_1p2>` 并删掉两个 fixed regulator；
+同时在 `ov13b10_power_on()` 里加了一行打印（MCLK 频率、reset 电平、dovdd/avdd/dvdd 是否 enable），
+下次开机直接看电到底通没通。
+
+**调试通道**：重启后串口 getty 若挂掉（表现为能回显但命令不执行），可先用
+`ssh -i ~/.ssh/id_ed25519_mrr root@<ip>` 进去 `systemctl restart serial-getty@ttyGS0` 救回来；
+平板现在的 mDNS 名是 `mrr-w29.local`（会换 IP，别写死）。

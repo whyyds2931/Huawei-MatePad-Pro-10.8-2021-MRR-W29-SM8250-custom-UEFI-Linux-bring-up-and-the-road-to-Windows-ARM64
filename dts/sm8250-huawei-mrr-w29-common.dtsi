@@ -6,6 +6,7 @@
 /dts-v1/;
 
 #include <dt-bindings/arm/qcom,ids.h>
+#include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/media/video-interfaces.h>
 #include <dt-bindings/phy/phy.h>
@@ -33,7 +34,14 @@
 
 	/* required for bootloader to select correct board */
 	qcom,msm-id = <QCOM_ID_SM8250 0x20001>; /* SM8250 v2.1 */
-	qcom,board-id = <0x34 0>;
+	/* MRR-W29 VA board id from Huawei's HarmonyOS 4.0 source: 8304 (0x2070). */
+	qcom,board-id = <8304 0>;
+
+	/* Virtual codec endpoint for the DSP Bluetooth A2DP backend. */
+	bt_a2dp_codec: bt_a2dp_codec {
+		compatible = "linux,spdif-dit";
+		#sound-dai-cells = <0>;
+	};
 
 	aliases {
 		serial0 = &uart6;
@@ -46,20 +54,21 @@
 
 		framebuffer: framebuffer@9c000000 {
 			compatible = "simple-framebuffer";
-			reg = <0x0 0x9c000000 0x0 0x2300000>;
-			width = <1800>;
-			height = <2880>;
-			stride = <(1800 * 4)>;
+			reg = <0x0 0x9c000000 0x0 0xfa0000>;
+			/* ABL/GOP geometry recorded in docs/uefi-port-notes.md. */
+			width = <1600>;
+			height = <2560>;
+			stride = <(1600 * 4)>;
 			format = "a8r8g8b8";
 		};
 	};
 
 	battery: battery {
 		compatible = "simple-battery";
-		charge-full-design-microamp-hours = <8840000>;
-		energy-full-design-microwatt-hours = <34300000>;
+		/* Huawei's three MRR battery profiles all specify 7150 mAh. */
+		charge-full-design-microamp-hours = <7150000>;
 		voltage-min-design-microvolt = <3400000>;
-		voltage-max-design-microvolt = <4370000>;
+		voltage-max-design-microvolt = <4400000>;
 	};
 
 	bl_vddpos_5p5: bl-vddpos-regulator {
@@ -94,7 +103,8 @@
 		regulator-enable-ramp-delay = <135>;
 
 		enable-active-high;
-		gpio = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+		/* Vendor W29_VA: CAM_REAR_AVDD enable is GPIO 26. */
+		gpio = <&tlmm 26 GPIO_ACTIVE_HIGH>;
 
 		vin-supply = <&vreg_bob>;
 	};
@@ -176,12 +186,18 @@
 			no-map;
 		};
 
-		ramoops@b0000000 {
-			compatible = "ramoops";
+		/* Current stock boot DTB reserves these for Huawei crash/boot-failure
+		 * metadata. Do not repurpose either as Linux pstore RAM. */
+		rainbow@b0000000 {
 			reg = <0x0 0xb0000000 0x0 0x400000>;
-			record-size = <0x1000>;
-			console-size = <0x200000>;
-			ecc-size = <16>;
+			no-map;
+		};
+		bootfail@b0400000 {
+			reg = <0x0 0xb0400000 0x0 0x800>;
+			no-map;
+		};
+		dfps@9e300000 {
+			reg = <0x0 0x9e300000 0x0 0x100000>;
 			no-map;
 		};
 	};
@@ -290,7 +306,7 @@
 };
 
 &adsp {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/adsp.mbn";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/adsp.mbn";
 
 	status = "okay";
 };
@@ -394,7 +410,13 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		/* L13 is unused. */
+		/* MRR/W29_VA huawei_tp.dtsi: touch VCC = PM8150 L13, 3.008 V. */
+		vreg_l13a_3p0: ldo13 {
+			regulator-name = "vreg_l13a_3p0";
+			regulator-min-microvolt = <3008000>;
+			regulator-max-microvolt = <3008000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
 
 		vreg_l14a_1p88: ldo14 {
 			regulator-name = "vreg_l14a_1p88";
@@ -565,8 +587,10 @@
 	status = "okay";
 
 	ports {
-		port@1 {
-			csiphy1_ep: endpoint {
+		/* Huawei MRR/W29_VA vendor DTS: rear camera sits on CSI PHY 0.
+		 * The earlier port@1 guess came from another SM8250 tablet. */
+		port@0 {
+			csiphy0_ep: endpoint {
 				clock-lanes = <7>;
 				data-lanes = <0 1 2 3>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
@@ -590,7 +614,7 @@
 		dovdd-supply = <&vreg_l1c_1p8>;
 
 		clocks = <&camcc CAM_CC_MCLK0_CLK>;
-		clock-frequency = <19200000>;
+		clock-frequency = <24000000>;
 
 		reset-gpios = <&tlmm 93 GPIO_ACTIVE_LOW>;
 		pinctrl-0 = <&mclk0_active>;
@@ -602,16 +626,16 @@
 		port {
 			camera_ov13b10_ep: endpoint {
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
-				data-lanes = <1 2 3 4>;
+				data-lanes = <0 1 2 3>;
 				link-frequencies = /bits/ 64 <560000000>;
-				remote-endpoint = <&csiphy1_ep>;
+				remote-endpoint = <&csiphy0_ep>;
 			};
 		};
 	};
 };
 
 &cdsp {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/cdsp.mbn";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/cdsp.mbn";
 	status = "okay";
 };
 
@@ -636,14 +660,23 @@
 };
 
 &gpu_zap_shader {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/a650_zap.mbn";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/a650_zap.mbn";
+};
+
+/*
+ * Community feature-profile reservation. The extracted MRR stock zap actually
+ * needs only 0x1000 bytes (see docs/gpu-v23-validation.md). Retain this existing
+ * reservation here; the tested v23 package uses the unmodified v18 reservation.
+ */
+&gpu_mem {
+	reg = <0x0 0x8681a000 0x0 0x4000>;
 };
 
 &i2c1 {
 	clock-frequency = <400000>;
 	status = "okay";
 
-	aw88261_pr: speaker-amp@36 { // IT IS ACTUALLY TOP RIGHT SPEAKER WHEN TABLET IS IN LANDSCAPE ORIENTATION
+	aw88261_pr: speaker-amp@36 { // Legacy label retained for existing sound-link overlays.
 		compatible = "awinic,aw88261";
 		status = "okay";
 		reg = <0x36>;
@@ -651,7 +684,7 @@
 		reset-gpios = <&tlmm 144 GPIO_ACTIVE_HIGH>;
 		awinic,audio-channel = <0>;  /* Channel 1 for right front */
 		awinic,sync-flag;
-		firmware-name = "awinic/aw88230_2113_pipa.bin";
+		firmware-name = "awinic/aw88230_2113_mrr-w29.bin";
 
 		rx_slot = <1>;
 
@@ -665,7 +698,7 @@
 		reset-gpios = <&tlmm 62 GPIO_ACTIVE_HIGH>;
 		awinic,audio-channel = <1>;  /* Channel 2 for left surround */
 		awinic,sync-flag;
-		firmware-name = "awinic/aw88230_2113_pipa.bin";
+		firmware-name = "awinic/aw88230_2113_mrr-w29.bin";
 
 		rx_slot = <1>;
 	};
@@ -684,7 +717,7 @@
 		reset-gpios = <&tlmm 6 GPIO_ACTIVE_HIGH>;
 		awinic,audio-channel = <2>;  /* Channel 0 for left front */
 		awinic,sync-flag;
-		firmware-name = "awinic/aw88230_2113_pipa.bin";
+		firmware-name = "awinic/aw88230_2113_mrr-w29.bin";
 
 		rx_slot = <0>;
 	};
@@ -697,7 +730,7 @@
 		reset-gpios = <&tlmm 78 GPIO_ACTIVE_HIGH>;
 		awinic,audio-channel = <3>;  /* Channel 3 for right surround */
 		awinic,sync-flag;
-		firmware-name = "awinic/aw88230_2113_pipa.bin";
+		firmware-name = "awinic/aw88230_2113_mrr-w29.bin";
 
 		rx_slot = <0>;
 	};
@@ -712,11 +745,27 @@
 		reg = <0x11>;
 		vddpos-supply = <&bl_vddpos_5p5>;
 		vddneg-supply = <&bl_vddneg_5p5>;
-		enable-gpios = <&tlmm 139 GPIO_ACTIVE_HIGH>;
+		/* Stock MRR DTB keeps the KTZ8866 EN line pulled up (flag 0x10). */
+		enable-gpios = <&tlmm 139 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ktz8866_en_default>;
 		current-num-sinks = <5>;
 		kinetic,current-ramp-delay-ms = <128>;
 		kinetic,led-enable-ramp-delay-ms = <1>;
 		kinetic,enable-lcd-bias;
+	};
+};
+
+/* GPIO139 is shared with the legacy MI2S pin group.  Re-assert it as a
+ * GPIO with a pull-up when KTZ8866 probes, after the sound card's default
+ * pinctrl state has been applied. */
+&tlmm {
+	ktz8866_en_default: ktz8866-en-default {
+		pins = "gpio139";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		output-high;
 	};
 };
 
@@ -816,7 +865,9 @@
 
 		backlight = <&backlight>;
 
-		status = "disabled";
+		compatible = "auo,otm1901a-mrr-w29";
+
+		status = "okay";
 
 		ports {
 			#address-cells = <1>;
@@ -843,7 +894,7 @@
 
 &mdss_dsi0_out {
 	remote-endpoint = <&panel_in_0>;
-	data-lanes = <0 1 2 3>;
+	data-lanes = <0 1>;
 };
 
 &mdss_dsi0_phy {
@@ -862,7 +913,7 @@
 
 &mdss_dsi1_out {
 	remote-endpoint = <&panel_in_1>;
-	data-lanes = <0 1 2 3>;
+	data-lanes = <0 1>;
 };
 
 &mdss_dsi1_phy {
@@ -1014,14 +1065,28 @@
 };
 
 &q6afedai {
-	dai@56 {
-		reg = <TERTIARY_TDM_RX_0>;
-		qcom,tdm-sync-mode = <1>;     /* Sync mode: 1=secondary (for AW88261) */
+	dai@24 {
+		reg = <PRIMARY_TDM_RX_0>;
+		qcom,tdm-sync-mode = <2>;     /* MRR official Primary TDM sync mode */
 		qcom,tdm-sync-src = <1>;      /* Sync source: 1=internal */
 		qcom,tdm-data-out = <0>;      /* Data out: 0=enabled */
-		qcom,tdm-invert-sync = <0>;   /* Don't invert sync for AW88261 */
+		qcom,tdm-invert-sync = <0>;   /* MRR AW88261 frame polarity */
 		qcom,tdm-data-delay = <1>;    /* 1-bit data delay for proper alignment */
 		qcom,tdm-data-align = <0>;    /* No special alignment needed */
+	};
+
+	/* The SmartPA graph uses the tertiary LPASS TDM port.  Keep the same
+	 * four-slot Huawei framing controls on that actual backend; without a
+	 * child node q6afe-dai leaves these values zero and the ADSP rejects the
+	 * AFE enable request with -EINVAL. */
+	dai@56 {
+		reg = <TERTIARY_TDM_RX_0>;
+		qcom,tdm-sync-mode = <2>;
+		qcom,tdm-sync-src = <1>;
+		qcom,tdm-data-out = <0>;
+		qcom,tdm-invert-sync = <0>;
+		qcom,tdm-data-delay = <1>;
+		qcom,tdm-data-align = <0>;
 	};
 
 	dai@113 {
@@ -1042,6 +1107,9 @@
 	};
 	dai@2 {
 		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+	};
+	dai@3 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA4>;
 	};
 };
 
@@ -1072,7 +1140,7 @@
 };
 
 &slpi {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/slpi.mbn";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/slpi.mbn";
 	status = "okay";
 };
 
@@ -1080,7 +1148,8 @@
 	compatible = "qcom,sm8250-sndcard";
 	model = "Huawei MatePad Pro 10.8 2021 (MRR-W29)";
 	pinctrl-names = "default";
-	pinctrl-0 = <&tert_tdm_active>;
+	pinctrl-0 = <&pri_mi2s_active>;
+	qcom,tdm-max-slots = <4>;
 
 	audio-routing =
 	"AMIC1", "MIC BIAS1",
@@ -1121,12 +1190,21 @@
 		};
 	};
 
+	/* Bluetooth A2DP FE; the backend is the virtual SLIMBUS_7_RX AFE port. */
+	mm4-dai-link {
+		link-name = "MultiMedia4";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA4>;
+		};
+	};
+
 	speaker-dai-link {
-		link-name = "Tertiary TDM Playback";
+		link-name = "Primary TDM Playback";
 		no-pcm;
 
 		cpu {
-			sound-dai = <&q6afedai TERTIARY_TDM_RX_0>;
+			sound-dai = <&q6afedai PRIMARY_TDM_RX_0>;
 		};
 
 		platform {
@@ -1169,29 +1247,40 @@
 			sound-dai = <&q6routing>;
 		};
 	};
+
+	/* QCA6390 A2DP offload: DSP AFE 0x400e, not UART PCM on the AP. */
+	slimbus7-dai-link {
+		link-name = "Slimbus7 Playback";
+
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_7_RX>;
+		};
+
+		codec {
+			sound-dai = <&bt_a2dp_codec>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
 };
 
-&spi4 {
-	status = "okay";
-	pinctrl-names = "default";
-	pinctrl-0 = <&qup_spi4_data_clk &qup_spi4_cs_gpio>;
-	cs-gpios = <&tlmm 11 GPIO_ACTIVE_LOW>;
-	touchscreen: touchscreen@0 {
-		compatible = "novatek,NVT-ts-spi-nt36532";
+/* Vendor qupv3_se13_i2c and mainline i2c13 both map to 0x00a94000.
+ * This is an unbound hardware description, pending a GTX8 driver/binding. */
+&i2c13 {
+	status = "disabled";
+	touchscreen: touchscreen@5d {
+		compatible = "goodix,gtx8";
 
-		reg = <0>; //Same as CS ID
+		reg = <0x5d>;
 		status = "disabled";
 
-		touchscreen-size-x = <18000>;
-		touchscreen-size-y = <28800>;
+		touchscreen-size-x = <1600>;
+		touchscreen-size-y = <2560>;
 
-		spi-max-frequency = <19200000>;	//4800000,9600000,15000000,19200000
-		//interrupts-extended = <&tlmm 39 0x2001>;
-		irq-gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
-		novatek,swrst-n8-addr = <0x03F0FE>;
-
-		novatek,pen-support;
-		novatek,wgp-stylus;
+		reset-gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
+		interrupts-extended = <&tlmm 39 IRQ_TYPE_EDGE_FALLING>;
 
 		panel = <&display_panel>;
 
@@ -1428,6 +1517,7 @@
 };
 
 &venus {
-	firmware-name = "qcom/sm8250/xiaomi/pipa/venus.mbn";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/venus.mbn";
 	status = "okay";
 };
+
