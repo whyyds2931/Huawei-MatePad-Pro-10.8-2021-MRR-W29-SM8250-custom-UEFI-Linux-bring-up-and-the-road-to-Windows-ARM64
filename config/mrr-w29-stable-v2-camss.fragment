@@ -55,4 +55,6 @@ CONFIG_VIDEO_V4L2_SUBDEV_API=y
 CONFIG_SM_CAMCC_8250=y
 # display: DSI PHY PLL needs refgen at probe time (0.5s) - must be built-in, not a module
 CONFIG_REGULATOR_QCOM_REFGEN=y
+# display: the OTM1901A panel driver has no MODULE_LICENSE(), built-in only
+CONFIG_DRM_PANEL_AUO_OTM1901A=y
 

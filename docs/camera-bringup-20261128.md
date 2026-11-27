@@ -161,3 +161,34 @@ DTB 反编译核对：
 - `camcc` 已绑定（`cam_cc-sm8250 ad00000.clock-controller`）；
 - CCI 不再在 probe 阶段 -110，而是在 50.9s 报 `master 0 queue 0 timeout` —— 说明 CCI 控制器起来了，是**真正去读传感器**时超时（sensor 供电/复位/MCLK 时序或从机地址问题，下一步查 GPIO26/48/49 与 24MHz MCLK）。
 - `camss` 仍 deferred：`qcom-camss: error finding src node`。
+
+## 11. 黑屏真正根因（v-cam4 已修）+ 串口调试通道
+
+**根因（两层，按实测顺序）**
+1. `CONFIG_DRM_PANEL_AUO_OTM1901A` 在当前 config 里是 `not set` → 面板驱动压根没编进内核。`panel-auo-otm1901a.c` 没有 `MODULE_LICENSE()`，只能 `=y`（试图编成 `.ko` 会 modpost 报错，已验证）。
+2. 此前还叠了 `CONFIG_REGULATOR_QCOM_REFGEN=m`（模块不存在）这一层。
+
+**判定方法（设备上直接看）**：
+- `/sys/bus/mipi-dsi/devices/ae94000.dsi.0/` 有 `waiting_for_supplier` 但没有 `driver` 符号链接 → 面板没绑上；
+- `/sys/class/drm/card0/device/uevent` 的 `DRIVER=simple-framebuffer` → msm 没接管；
+- `zcat /proc/config.gz | grep DRM_PANEL_AUO_OTM1901A` → `is not set`。
+
+**v-cam4 结果（已刷，已验证绑定）**：`card0 DRIVER=msm_dpu`，`ae94000.dsi.0 -> panel-auo-otm1901a`。deferred 列表里 DSI 已消失，只剩 camss 和两条 geni_i2c。
+**遗留**：`/sys/class/backlight/` 为空 —— RT8555 背光在 `i2c-11` 的 `11-0011` 上**没有驱动绑定**，亮度通道还是缺的。
+
+**USB 串口调试通道（重要，替代网络）**：
+- 平板 USB gadget serial 在 PC 上是 `COM27`（VID_0525:PID_A4A7，Linux g_serial），控制台是 `ttyGS0`；
+- 波特率 115200 8N1；**root 账号 + 密码 `mrr`** 可登录（普通用户 `mrr` 在串口上会 Login incorrect）；
+- 脚本：`.scratch\serial-root.ps1 -Cmd "..."`（自动登录 root 并执行命令、带回显）。
+- 设备 Wi-Fi 现在在 `10.56.178.244/16`（热点网段），PC 在 `192.168.1.x`，互相不可达 → 串口是唯一通道。
+
+## 12. 相机下一步（已定位，待下一次刷机一起做）
+
+CCI 现在能起来（`ac4f000.cci -> i2c-qcom-cci`），`camcc` 也绑定，但 `dmesg` 在 ~50s 报 `i2c-qcom-cci: master 0 queue 0 timeout` —— 总线去读传感器无应答。
+
+对照厂商真值，DT 只接了 3 个电源里的 2 个：
+- ✅ AVDD：`camera_wide_vana`（GPIO26，1.8V 使能）
+- ❌ DVDD：现在直接挂 PMIC `vreg_l3c_1p2`，但厂商是 **GPIO48（CAM_DVDD_SW）+ GPIO49（CAM_REAR_DVDD）两级开关**，再供到 sensor（厂商 `gpio-req-tbl` 里 `<&tlmm 48 0>`、`<&tlmm 49 0>`，active high）
+- ✅ DOVDD：`pm8150a_l1` 1.8V（`regulator-always-on`）
+
+→ 下一步给 DT 加两级 fixed regulator（48→49 串联，vin 取 `vreg_l3c_1p2`），sensor 的 `dvdd-supply` 指到第二级；这一步和背光 RT8555 驱动一起编进同一版内核再刷。
