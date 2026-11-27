@@ -83,3 +83,29 @@
 - DTS：`dts/sm8250-huawei-mrr-w29-common.dtsi`（§582–632 相机段）、`dts/sm8250-huawei-mrr-w29-bringup.dts`（禁用层）
 - 内核：`drivers/media/platform/qcom/camss/camss.c`（icc 依赖点 5311/5402）
 - 参考项目：`out/research/dagu-mainline-linux`（同为 SM8250 的 MatePad，已有相机 PIX/SoftISP 全套记录）
+
+## 8. v-cam1 构建结果（2026-11-28 00:05）
+
+产物（`KBUILD_OUTPUT=/home/whyyds/matepad-linux-build`）：
+
+| 文件 | 大小 | 说明 |
+| --- | --- | --- |
+| `arch/arm64/boot/Image` | 56,547,840 B | 含 camss/cci/ov13b10 内置 |
+| `arch/arm64/boot/dts/qcom/sm8250-huawei-mrr-w29-camss-v1.dtb` | 135,424 B | 相机节点重新 `okay` 的板级 DTB |
+
+配置落地（`/home/whyyds/matepad-linux-build/.config`）：`CONFIG_VIDEO_QCOM_CAMSS=y`、`CONFIG_I2C_QCOM_CCI=y`、`CONFIG_VIDEO_OV13B10=y`、`CONFIG_MEDIA_CONTROLLER=y`。
+
+DTB 反编译核对：
+
+- `camss@ac6a000`：`compatible = "qcom,sm8250-camss"`，**`status = "okay"`**；
+- `camera@10`：`compatible = "ovti,ov13b10"`、`clock-frequency = 24000000`（`0x16e3600`）、`reset-gpios` 指向 GPIO 93；
+- `cci@ac4f000`：`compatible = "qcom,sm8250-cci"`，已随顶层层重新启用。
+
+内核侧补丁（已写入 `$KERNEL_SRC/drivers/media/platform/qcom/camss/camss.c`，标记 `MRR_OPTIONAL_ICC`）：
+
+- `camss_icc_get()` 遇到 `-ENODEV / -ENOENT` 时把该 path 置 NULL 并继续，不再让 probe 失败；
+- `camss_runtime_suspend/resume` 里两处 `icc_set_bw()` 前加 `if (!camss->icc_path[i]) continue;`。
+
+**踩到的坑（重要）**：`scripts/build_kernel.sh` 在应用 `patches/q6afe-tdm-controls.patch` 时与共享内核检出里已有的 TDM 改动冲突而中止（与本相机改动无关）。本次改为手动链路：`apply-dts.sh` → `merge_config.sh`（mrr-w29.fragment + mrr-w29-stable-v2-camss.fragment）→ `olddefconfig` → `make Image qcom/…-camss-v1.dtb`。下次整套构建前要先处理这个音频补丁冲突，否则脚本仍然起不来。
+
+**未做**：打包 recovery 镜像、刷机、真机 dmesg 验证（下一步）。

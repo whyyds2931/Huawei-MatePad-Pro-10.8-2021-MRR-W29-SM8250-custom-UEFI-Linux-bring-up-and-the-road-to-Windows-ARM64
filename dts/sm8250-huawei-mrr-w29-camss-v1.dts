@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * v-cam1: shipping stack plus the camera nodes re-enabled.
+ *
+ * The shipping chain ends in sm8250-huawei-mrr-w29-bringup.dts, which
+ * disables camcc/camss/cci0 (and the camera_wide_vana rail).  Last-write
+ * wins, so this layer re-enables them after the whole chain is included.
+ *
+ * Wiring follows Huawei's released W29_VA vendor DTS
+ * (docs/vendor/kona-camera-sensor-mrr.dtsi):
+ *   rear  : CSIPHY0, CCI0 master0, MCLK0 (GPIO94, 24 MHz), reset GPIO93,
+ *           AVDD enable GPIO26, DVDD switches GPIO48/GPIO49;
+ *   front : CSIPHY2, CCI1 master0, MCLK2 (GPIO96), reset GPIO78.
+ * Only the rear camera is wired for this test.
+ */
+
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios.dts"
+
+&camcc { status = "okay"; };
+&camss { status = "okay"; };
+&cci0 { status = "okay"; };
+&camera_wide_vana { status = "okay"; };
