@@ -109,3 +109,33 @@ DTB 反编译核对：
 **踩到的坑（重要）**：`scripts/build_kernel.sh` 在应用 `patches/q6afe-tdm-controls.patch` 时与共享内核检出里已有的 TDM 改动冲突而中止（与本相机改动无关）。本次改为手动链路：`apply-dts.sh` → `merge_config.sh`（mrr-w29.fragment + mrr-w29-stable-v2-camss.fragment）→ `olddefconfig` → `make Image qcom/…-camss-v1.dtb`。下次整套构建前要先处理这个音频补丁冲突，否则脚本仍然起不来。
 
 **未做**：打包 recovery 镜像、刷机、真机 dmesg 验证（下一步）。
+
+## 9. v-cam1 首次真机启动（2026-11-28 01:10-01:25）
+
+刷机：`out/arch-flash-camss-v1/`（只替换 FIT 的 kernel + fdt，ramdisk 沿用 mic4 基线），`fastboot flash recovery` + `flash recovery_vbmeta` + `fastboot reboot recovery`，均 OKAY。
+**注意：刷完后平板 DHCP 换了地址，现在是 `192.168.1.223`（原 `.123` 已失效）**。
+
+启动结果（`uname -r` 仍是 `7.2.0-g9814fb2a88ea-dirty`，但驱动已按新配置内置）：
+
+```
+[    0.211] platform ac6a000.camss: Adding to iommu group 11
+[   11.790] i2c-qcom-cci ac4f000.cci: deferred probe timeout, ignoring dependency
+[   11.790] i2c-qcom-cci ac4f000.cci: probe with driver i2c-qcom-cci failed with error -110
+[   11.801] platform ac6a000.camss: deferred probe pending: qcom-camss: error finding src node
+[   11.801] gcc-sm8250 100000.clock-controller: sync_state() pending due to ac6a000.camss
+```
+
+- 两个驱动都**已注册**：`/sys/bus/platform/drivers/i2c-qcom-cci`、`/sys/bus/platform/drivers/qcom-camss`；
+- `camss` 进入 deferred（`error finding src node`），原因是它要等传感器端点上链，而传感器挂在 CCI 的 i2c 总线上，CCI 没起来就先挂住 —— 符合预期，不是新错误；
+- 仍然**没有** `/dev/media*` / `/dev/video*`（相机）。
+- 系统其它部分正常：桌面起来了、`/dev/input/event3` 触摸在、内存 7.5G 可用 4.8G；`systemctl --failed` 只有两条旧账（`mrr-backlight-perms.service`、`mrr-microphone-route.service`，与相机无关）。
+- 附带发现：`mc: exports duplicate symbol __media_device_register (owned by kernel)` —— `CONFIG_MEDIA_CONTROLLER=y` 之后内核自带该符号，而系统里还装着一个外部 `mc` 模块，重复导出；暂未影响启动，但下次清理 modules 时要处理。
+
+### 下一个卡点：CCI probe -110（ETIMEDOUT）
+
+- DT 侧已核对：`cci@ac4f000` 有 `power-domains = <&camcc TITAN_TOP_GDSC>`、5 路 camcc 时钟（`camnoc_axi / slow_ahb_src / cpas_ahb / cci / cci_src`）、`cci0_default/sleep` pinctrl，节点 `status=okay`。
+- `dmesg -l err` 里**没有**驱动自己的 `CCI reset timeout` / `master X queue Y timeout` 文案，说明超时发生在更外层（候选：genpd 上电等待、camcc 时钟 enable 后的寄存器访问、runtime PM resume）。
+- 排查方向（下一轮）：
+  1. 挂 debugfs 看 `pm_genpd_summary` 里 `TITAN_TOP_GDSC` 的驻留状态与 `clk_summary` 里 `cam_cc_cci_0*` 的 enable_count；
+  2. 在 `i2c-qcom-cci.c` 的 `cci_reset/cci_run_queue/pm_runtime_resume` 加临时 `dev_info` 定位返回 -110 的具体点；
+  3. 若确认是 genpd/时钟门控未开，则检查 `camcc` 与 `gcc` 的 sync_state 依赖（当前 `gcc-sm8250` 就因为 camss 未 probe 而 pending）。
