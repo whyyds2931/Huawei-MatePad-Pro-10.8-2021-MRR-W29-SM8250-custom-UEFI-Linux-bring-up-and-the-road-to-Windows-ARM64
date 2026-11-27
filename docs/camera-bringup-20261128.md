@@ -139,3 +139,25 @@ DTB 反编译核对：
   1. 挂 debugfs 看 `pm_genpd_summary` 里 `TITAN_TOP_GDSC` 的驻留状态与 `clk_summary` 里 `cam_cc_cci_0*` 的 enable_count；
   2. 在 `i2c-qcom-cci.c` 的 `cci_reset/cci_run_queue/pm_runtime_resume` 加临时 `dev_info` 定位返回 -110 的具体点；
   3. 若确认是 genpd/时钟门控未开，则检查 `camcc` 与 `gcc` 的 sync_state 依赖（当前 `gcc-sm8250` 就因为 camss 未 probe 而 pending）。
+
+## 10. 黑屏事故（v-cam2/v-cam3）——根因是 refgen 被降级成模块
+
+**症状**：刷 v-cam2 后桌面全黑（无背光、无 `/sys/class/backlight`），`systemctl` 仍是 degraded（只有两条旧账），KDE 进程在但只挂在 `simple-framebuffer` 上。
+
+**因果链（实测）**：
+1. `/sys/class/drm/card0` 的 DRIVER 是 `simple-framebuffer` —— msm/dpu 没接管；
+2. `/sys/kernel/debug/devices_deferred` 直接写原因：`ae94000.dsi / ae96000.dsi: msm_dsi: Failed to get supply 'refgen'`；
+3. `88e7000.regulator`（`qcom,sm8250-refgen-regulator`）**没有驱动**绑定，regulator 列表里也没有 refgen；
+4. 配置里 `CONFIG_REGULATOR_QCOM_REFGEN=m`（`REGMAP=y`），但 `/lib/modules/<ver>` 里没有任何 clk/regulator 模块 → refgen 永远不出现；
+5. dmesg 早期 `DSI PLL(0) lock failed, status=0x00000000`（0.57s）——没有 refgen，DSI PHY 的 PLL 锁不上，面板不亮。
+
+**验证**：手动编 `drivers/regulator` 模块 → `insmod qcom-refgen-regulator.ko` → 两条 DSI 立即从 deferred 列表消失（说明等待的就是它）；但 PHY 探测早在 0.57s 就失败过一次，`msm-mdss` 已经不重试，所以运行期装模块救不回来，必须让 refgen **在内核里、在 PHY 探测之前就就位**。
+
+**教训**：`scripts/apply-dts.sh` + `merge_config.sh` 这条手动链会保留 KBUILD_OUTPUT 里漂移过的 `.config`，把 `REGULATOR_QCOM_REFGEN` 这类"开机必需"符号留在 `=m`。相机 fragment 已补 `CONFIG_REGULATOR_QCOM_REFGEN=y`（v-cam3 已编入 Image，`vmlinux` 里能 grep 到 `qcom-refgen-regulator`）。
+
+**v-cam3 现状（未收尾）**：刷入后设备既不在 fastboot 也不在局域网，USB 无枚举 → 疑似早期 boot 挂死（待确认屏幕状态）。若确认挂死，回退包 `out/arch-flash-latest-mic4-arch-uuidfix` 可先恢复桌面，再单独排查 refgen 内置是否有 probe 卡死。
+
+**相机进展（v-cam2 实测，已比 v-cam1 好）**：
+- `camcc` 已绑定（`cam_cc-sm8250 ad00000.clock-controller`）；
+- CCI 不再在 probe 阶段 -110，而是在 50.9s 报 `master 0 queue 0 timeout` —— 说明 CCI 控制器起来了，是**真正去读传感器**时超时（sensor 供电/复位/MCLK 时序或从机地址问题，下一步查 GPIO26/48/49 与 24MHz MCLK）。
+- `camss` 仍 deferred：`qcom-camss: error finding src node`。

@@ -51,3 +51,8 @@ CONFIG_I2C_QCOM_CCI=y
 CONFIG_VIDEO_OV13B10=y
 CONFIG_MEDIA_CONTROLLER=y
 CONFIG_VIDEO_V4L2_SUBDEV_API=y
+# camcc-sm8250 must be built-in: camss/cci need its TITAN_TOP_GDSC power domain at boot
+CONFIG_SM_CAMCC_8250=y
+# display: DSI PHY PLL needs refgen at probe time (0.5s) - must be built-in, not a module
+CONFIG_REGULATOR_QCOM_REFGEN=y
+
