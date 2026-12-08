@@ -1,0 +1,12 @@
+[Unit]
+Description=MatePad USB serial login follows physical USB role
+After=local-fs.target
+ConditionPathExists=/proc/device-tree/chosen/mrr,otg10
+
+[Service]
+ExecStart=/usr/local/sbin/mrr-usb-serial-role
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -81,6 +81,36 @@ def subtract(ranges, cut):
     return out
 
 
+def normalize_runtime_entries(entries):
+    """Coalesce sub-64KiB runtime ranges and trim adjacent RAM ranges."""
+    runtime = [e for e in entries
+               if e[6].lower() == "rtdata" and e[1] < 0x100000000]
+    if not runtime:
+        return entries
+
+    granule = 0x10000
+    start = min(e[1] for e in runtime) & ~(granule - 1)
+    end = (max(e[1] + e[2] for e in runtime) + granule - 1) & ~(granule - 1)
+    adjusted = []
+    for e in entries:
+        if e[6].lower() == "rtdata" and e[1] < 0x100000000:
+            continue
+        name, addr, size, hob, rt, ra, mt, ca = e
+        e_end = addr + size
+        if addr < start < e_end:
+            size = start - addr
+        elif addr < end < e_end:
+            addr, size = end, e_end - end
+        elif start <= addr and e_end <= end:
+            continue
+        if size:
+            adjusted.append((name, addr, size, hob, rt, ra, mt, ca))
+    adjusted.append(("RtData 64K aligned", start, end - start,
+                     runtime[0][3], runtime[0][4], runtime[0][5],
+                     "RtData", runtime[0][7]))
+    return adjusted
+
+
 def main() -> int:
     if not CFG.exists():
         print(f"找不到 {CFG}", file=sys.stderr)
@@ -102,6 +132,18 @@ def main() -> int:
         if name == "Kernel":
             mt = "Conv"           # BootShim 拷贝完 FD 后该区即空闲
         entries.append((RENAME.get(name, name), addr, size, hob, rt, ra, mt, ca))
+
+    # AArch64 UEFI requires every Runtime memory descriptor to be aligned to
+    # RUNTIME_PAGE_ALLOCATION_GRANULARITY (64 KiB).  Huawei's XBL map splits
+    # the log buffer and info block at 0x9fff7000/0x9ffff000, which makes
+    # ExitBootServices reject the map.  Coalesce all RtData entries into one
+    # aligned descriptor and trim an adjacent conventional region so the
+    # generated map stays non-overlapping and reproducible.
+    runtime_before = len([e for e in entries if e[6].lower() == "rtdata"])
+    entries = normalize_runtime_entries(entries)
+    if runtime_before:
+        aligned = next(e for e in entries if e[0] == "RtData 64K aligned")
+        print(f"[normalize] RtData -> 0x{aligned[1]:X}+0x{aligned[2]:X} (64 KiB aligned)")
 
     # 1) Hypervisor 预留（cfg 里以 Config 参数描述，j716f 用同样属性显式列出）
     hyper = ("Hypervisor", 0x80000000, 0x00600000,

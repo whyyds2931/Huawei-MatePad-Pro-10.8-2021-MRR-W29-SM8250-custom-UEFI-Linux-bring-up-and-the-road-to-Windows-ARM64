@@ -1,0 +1,47 @@
+/dts-v1/;
+/ {
+  description = "MRR-W29 Linux v90 Primary TDM experiment";
+  #address-cells = <1>;
+  images {
+    kernel {
+      description = "MRR-W29 v90 kernel";
+      data = /incbin/("__KERNEL__");
+      type = "kernel";
+      arch = "arm64";
+      os = "linux";
+      compression = "gzip";
+      load = <0xa0000000>;
+      entry = <0xa0000000>;
+      hash-1 { algo = "sha256"; };
+    };
+    ramdisk {
+      description = "MRR-W29 v90 initramfs with strict audio module closure";
+      data = /incbin/("__RAMDISK__");
+      type = "ramdisk";
+      arch = "arm64";
+      os = "linux";
+      compression = "gzip";
+      load = <0xc0000000>;
+      hash-1 { algo = "sha256"; };
+    };
+    fdt {
+      description = "MRR-W29 v90 Primary TDM DTB";
+      data = /incbin/("__DTB__");
+      type = "flat_dt";
+      arch = "arm64";
+      compression = "none";
+      load = <0x96000000>;
+      hash-1 { algo = "sha256"; };
+    };
+  };
+  configurations {
+    default = "conf-1";
+    conf-1 {
+      description = "MRR-W29 v90 Primary TDM";
+      kernel = "kernel";
+      ramdisk = "ramdisk";
+      fdt = "fdt";
+      hash-1 { algo = "sha256"; };
+    };
+  };
+};
