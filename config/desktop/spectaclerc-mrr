@@ -1,0 +1,21 @@
+# MRR-W29 Spectacle defaults; OCR language is set to English because the
+# tesseract-data-eng package is installed by the desktop stage.
+[Annotations]
+annotationToolType=3
+
+[General]
+ocrLanguages=eng
+
+[GuiConfig]
+quitAfterSaveCopyExport=true
+
+[ImageSave]
+lastImageSaveLocation=file:///tmp/final1.png
+translatedScreenshotsFolder=Screenshots
+
+[VideoSave]
+translatedScreencastsFolder=Screencasts
+
+[ViewerWindow]
+1920x1080 screen: Height=566
+1920x1080 screen: Width=806

@@ -1,0 +1,1 @@
+ls -l /dev/ttyACM* /dev/ttyUSB* 2>/dev/null || true

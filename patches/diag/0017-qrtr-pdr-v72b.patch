@@ -1,0 +1,277 @@
+diff --git a/drivers/soc/qcom/pdr_interface.c b/drivers/soc/qcom/pdr_interface.c
+index 6d879e154..e640bdc78 100644
+--- a/drivers/soc/qcom/pdr_interface.c
++++ b/drivers/soc/qcom/pdr_interface.c
+@@ -85,6 +85,9 @@ static int pdr_locator_new_server(struct qmi_handle *qmi,
+ 	pdr->locator_init_complete = true;
+ 	mutex_unlock(&pdr->lock);
+ 
++	pr_info("PDR: v72b locator announced node=%u port=%u\n",
++		svc->node, svc->port);
++
+ 	/* Service pending lookup requests */
+ 	schedule_work(&pdr->locator_work);
+ 
+@@ -103,6 +106,8 @@ static void pdr_locator_del_server(struct qmi_handle *qmi,
+ 	pdr->locator_addr.sq_node = 0;
+ 	pdr->locator_addr.sq_port = 0;
+ 	mutex_unlock(&pdr->lock);
++
++	pr_info("PDR: v72b locator gone\n");
+ }
+ 
+ static const struct qmi_ops pdr_locator_ops = {
+@@ -540,6 +545,9 @@ struct pdr_service *pdr_add_lookup(struct pdr_handle *pdr,
+ 	list_add(&pds->node, &pdr->lookups);
+ 	mutex_unlock(&pdr->list_lock);
+ 
++	pr_info("PDR: v72b lookup added service='%s' path='%s'\n",
++		service_name, service_path);
++
+ 	schedule_work(&pdr->locator_work);
+ 
+ 	return_ptr(pds);
+@@ -689,6 +697,8 @@ struct pdr_handle *pdr_handle_alloc(void (*status)(int state,
+ 	if (ret < 0)
+ 		goto release_qmi_handle;
+ 
++	pr_info("PDR: v72b handle allocated, locator lookup queued\n");
++
+ 	return_ptr(pdr);
+ 
+ release_qmi_handle:
+diff --git a/net/qrtr/af_qrtr.c b/net/qrtr/af_qrtr.c
+index a30fa56e6..b457d6d40 100644
+--- a/net/qrtr/af_qrtr.c
++++ b/net/qrtr/af_qrtr.c
+@@ -101,6 +101,9 @@ static inline struct qrtr_sock *qrtr_sk(struct sock *sk)
+ 
+ static unsigned int qrtr_local_nid = 1;
+ 
++/* v72a1 diagnostic: bounded RX trace, first 32 packets only */
++static atomic_t qrtr_diag_rx = ATOMIC_INIT(0);
++
+ /* for node ids */
+ static RADIX_TREE(qrtr_nodes, GFP_ATOMIC);
+ static DEFINE_SPINLOCK(qrtr_nodes_lock);
+@@ -512,6 +515,35 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
+ 
+ 	qrtr_node_assign(node, cb->src_node);
+ 
++	/*
++	 * v72a1 diagnostic: a packet that gets here really arrived from the
++	 * remote and has been accepted.  Bounded and read-only.
++	 */
++	if (atomic_inc_return(&qrtr_diag_rx) <= 32)
++		pr_info("qrtr: RX len=%zu size=%zu type=%u src=%u/%u dst=%u/%u node_nid=%d\n",
++			len, size, cb->type, cb->src_node, cb->src_port,
++			cb->dst_node, cb->dst_port, node->nid);
++
++	/*
++	 * v72b diagnostic: decode the announcement itself, so the service
++	 * table observed here is read from the wire instead of guessed.
++	 */
++	if (cb->type == QRTR_TYPE_NEW_SERVER && size >= sizeof(struct qrtr_ctrl_pkt)) {
++		struct qrtr_ctrl_pkt ann;
++
++		memcpy(&ann, data + hdrlen, sizeof(ann));
++		pr_info("qrtr: RX new-server svc=0x%02x inst=0x%04x node=%u port=%u\n",
++			le32_to_cpu(ann.server.service),
++			le32_to_cpu(ann.server.instance),
++			le32_to_cpu(ann.server.node),
++			le32_to_cpu(ann.server.port));
++	}
++
++	/* v72b diagnostic: raw bytes for the first packets, capped at 64 B */
++	if (atomic_read(&qrtr_diag_rx) <= 8)
++		print_hex_dump(KERN_INFO, "qrtr: RX ", DUMP_PREFIX_OFFSET, 16, 1,
++			       data, min_t(size_t, size, 64), false);
++
+ 	if (cb->type == QRTR_TYPE_NEW_SERVER) {
+ 		/* Remote node endpoint can bridge other distant nodes */
+ 		const struct qrtr_ctrl_pkt *pkt;
+@@ -609,6 +641,63 @@ int qrtr_endpoint_register(struct qrtr_endpoint *ep, unsigned int nid)
+ }
+ EXPORT_SYMBOL_GPL(qrtr_endpoint_register);
+ 
++/**
++ * qrtr_endpoint_send_hello() - send one HELLO to an endpoint's node
++ * @ep: endpoint whose node should receive the HELLO
++ *
++ * v72a1 diagnostic helper.  The vendor kernel sends a HELLO as soon as an
++ * endpoint is registered with a static net-id; mainline only ever emits the
++ * broadcast HELLO from qrtr_ns_init(), which happens before any endpoint
++ * exists.  This sends one HELLO per call and deliberately does not gate,
++ * queue or retry anything; the number of calls is bounded by the caller,
++ * so the global send policy cannot change.
++ *
++ * Return: 0 on success, negative errno from the endpoint's xmit otherwise.
++ */
++int qrtr_endpoint_send_hello(struct qrtr_endpoint *ep)
++{
++	struct sockaddr_qrtr from = {
++		.sq_family = AF_QIPCRTR,
++		.sq_node = qrtr_local_nid,
++		.sq_port = QRTR_PORT_CTRL,
++	};
++	struct sockaddr_qrtr to = {
++		.sq_family = AF_QIPCRTR,
++		.sq_port = QRTR_PORT_CTRL,
++	};
++	struct qrtr_ctrl_pkt *pkt;
++	struct sk_buff *skb;
++	struct qrtr_node *node;
++	int rc;
++
++	if (!ep || !ep->node)
++		return -EINVAL;
++
++	node = ep->node;
++	to.sq_node = node->nid;
++
++	skb = qrtr_alloc_ctrl_packet(&pkt, GFP_KERNEL);
++	if (!skb)
++		return -ENOMEM;
++
++	pkt->cmd = cpu_to_le32(QRTR_TYPE_HELLO);
++
++	/* node->nid is AUTO (-1 == 0xffffffff == QRTR_NODE_BCAST) here, and
++	 * qrtr_node_enqueue() writes node->nid into dst_node_id for control
++	 * packets, so this HELLO goes out with a broadcast destination.
++	 */
++	pr_info("qrtr: HELLO enqueue node=%d(0x%08x) src=%u/%u dst=%u/%u len=%u\n",
++		node->nid, (unsigned int)node->nid, from.sq_node, from.sq_port,
++		to.sq_node, to.sq_port, skb->len);
++
++	rc = qrtr_node_enqueue(node, skb, QRTR_TYPE_HELLO, &from, &to);
++
++	pr_info("qrtr: HELLO xmit returned %d\n", rc);
++
++	return rc;
++}
++EXPORT_SYMBOL_GPL(qrtr_endpoint_send_hello);
++
+ /**
+  * qrtr_endpoint_unregister - unregister endpoint
+  * @ep: endpoint to unregister
+diff --git a/net/qrtr/qrtr.h b/net/qrtr/qrtr.h
+index 3f2d28696..04e5e128e 100644
+--- a/net/qrtr/qrtr.h
++++ b/net/qrtr/qrtr.h
+@@ -29,6 +29,9 @@ void qrtr_endpoint_unregister(struct qrtr_endpoint *ep);
+ 
+ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len);
+ 
++/* v72a1 diagnostic: unqueued HELLO to an endpoint node, caller-bounded */
++int qrtr_endpoint_send_hello(struct qrtr_endpoint *ep);
++
+ int qrtr_ns_init(void);
+ 
+ void qrtr_ns_remove(void);
+diff --git a/net/qrtr/smd.c b/net/qrtr/smd.c
+index c91bf030f..84682ec60 100644
+--- a/net/qrtr/smd.c
++++ b/net/qrtr/smd.c
+@@ -7,13 +7,30 @@
+ #include <linux/module.h>
+ #include <linux/skbuff.h>
+ #include <linux/rpmsg.h>
++#include <linux/workqueue.h>
+ 
+ #include "qrtr.h"
+ 
++/*
++ * v72a1 diagnostic: bounded HELLO schedule.
++ *
++ * One shot, 3 s after probe, kept only as a control point: the ADSP has
++ * already been shown to ignore unicast HELLO, so re-sending it several
++ * times buys nothing and only adds packets to an experiment that is now
++ * about protection domains.  Bounded on purpose: no per-node state, no
++ * gating of other traffic, no retry.
++ */
++#define QRTR_DIAG_HELLO_SHOTS		1
++#define QRTR_DIAG_HELLO_DELAY		(3 * HZ)
++#define QRTR_DIAG_HELLO_INTERVAL	(10 * HZ)
++
+ struct qrtr_smd_dev {
+ 	struct qrtr_endpoint ep;
+ 	struct rpmsg_endpoint *channel;
+ 	struct device *dev;
++	struct delayed_work hello_work;
++	unsigned int hello_attempt;
++	bool removing;
+ };
+ 
+ /* from smd to qrtr */
+@@ -40,6 +57,7 @@ static int qcom_smd_qrtr_callback(struct rpmsg_device *rpdev,
+ static int qcom_smd_qrtr_send(struct qrtr_endpoint *ep, struct sk_buff *skb)
+ {
+ 	struct qrtr_smd_dev *qdev = container_of(ep, struct qrtr_smd_dev, ep);
++	static atomic_t diag_tx_logged = ATOMIC_INIT(0);
+ 	int rc;
+ 
+ 	rc = skb_linearize(skb);
+@@ -48,6 +66,10 @@ static int qcom_smd_qrtr_send(struct qrtr_endpoint *ep, struct sk_buff *skb)
+ 
+ 	rc = rpmsg_send(qdev->channel, skb->data, skb->len);
+ 
++	/* v72a1: prove the packet really reached ep->xmit(), and its result */
++	if (atomic_inc_return(&diag_tx_logged) <= 16)
++		pr_info("qrtr-smd: xmit len=%u rc=%d\n", skb->len, rc);
++
+ out:
+ 	if (rc)
+ 		kfree_skb(skb);
+@@ -56,6 +78,31 @@ static int qcom_smd_qrtr_send(struct qrtr_endpoint *ep, struct sk_buff *skb)
+ 	return rc;
+ }
+ 
++/*
++ * v72a1 diagnostic: bounded HELLO schedule, see QRTR_DIAG_HELLO_SHOTS.
++ *
++ * Deferred instead of sent from probe() because a channel that has no rx
++ * intent from the remote yet makes qcom_glink_request_intent() wait up to
++ * 10 s; that must not stall probe.  No queue and no per-node hello state,
++ * so the global QRTR send policy is untouched.
++ */
++static void qcom_smd_qrtr_hello_work(struct work_struct *work)
++{
++	struct qrtr_smd_dev *qdev = container_of(work, struct qrtr_smd_dev,
++						 hello_work.work);
++	int rc;
++
++	qdev->hello_attempt++;
++
++	rc = qrtr_endpoint_send_hello(&qdev->ep);
++	pr_info("qrtr-smd: HELLO %u/%u done, rc=%d\n", qdev->hello_attempt,
++		QRTR_DIAG_HELLO_SHOTS, rc);
++
++	if (!qdev->removing && qdev->hello_attempt < QRTR_DIAG_HELLO_SHOTS)
++		schedule_delayed_work(&qdev->hello_work,
++				      QRTR_DIAG_HELLO_INTERVAL);
++}
++
+ static int qcom_smd_qrtr_probe(struct rpmsg_device *rpdev)
+ {
+ 	struct qrtr_smd_dev *qdev;
+@@ -75,6 +122,9 @@ static int qcom_smd_qrtr_probe(struct rpmsg_device *rpdev)
+ 
+ 	dev_set_drvdata(&rpdev->dev, qdev);
+ 
++	INIT_DELAYED_WORK(&qdev->hello_work, qcom_smd_qrtr_hello_work);
++	schedule_delayed_work(&qdev->hello_work, QRTR_DIAG_HELLO_DELAY);
++
+ 	dev_dbg(&rpdev->dev, "Qualcomm SMD QRTR driver probed\n");
+ 
+ 	return 0;
+@@ -84,6 +134,10 @@ static void qcom_smd_qrtr_remove(struct rpmsg_device *rpdev)
+ {
+ 	struct qrtr_smd_dev *qdev = dev_get_drvdata(&rpdev->dev);
+ 
++	/* stop re-arming first, then wait out a running shot, then unregister */
++	qdev->removing = true;
++	cancel_delayed_work_sync(&qdev->hello_work);
++
+ 	qrtr_endpoint_unregister(&qdev->ep);
+ 
+ 	dev_set_drvdata(&rpdev->dev, NULL);

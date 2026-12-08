@@ -1,0 +1,13 @@
+[Unit]
+Description=MRR PM8150B board-aware charger status
+After=local-fs.target
+ConditionPathExists=/var/lib/mrr-usb7/mrr_pm8150b_charger.ko
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/grep -q huawei,mrr-pm8150b-charger /proc/device-tree/soc@0/spmi@c440000/pmic@2/charger@1000/compatible
+ExecStart=/usr/bin/insmod /var/lib/mrr-usb7/mrr_pm8150b_charger.ko
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

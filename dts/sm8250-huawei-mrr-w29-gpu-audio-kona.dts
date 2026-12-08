@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* Module-only Kona machine-driver experiment. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-mic.dts"
+
+/* Keep the existing graph, but bind it to the MRR-specific machine driver.
+ * The driver is intentionally a module in the first candidate, so a failed
+ * WCD/SoundWire probe cannot prevent the v38 desktop from starting. */
+&sound {
+	compatible = "huawei,mrr-kona-snd";
+	qcom,mrr-audio-compat;
+};

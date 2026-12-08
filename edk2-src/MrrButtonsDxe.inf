@@ -1,0 +1,26 @@
+[Defines]
+  INF_VERSION = 0x00010005
+  BASE_NAME = MrrButtonsDxe
+  FILE_GUID = 2F4B7C19-8D3A-4E6B-B152-90CA6D3E7704
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 2.0
+  ENTRY_POINT = MrrButtonsDxeEntryPoint
+[Sources]
+  MrrButtonsDxe.c
+  MrrButtonsSpmi.h
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseMemoryLib
+  MemoryAllocationLib
+  DebugLib
+[Protocols]
+  gEfiSimpleTextInProtocolGuid
+  gEfiDevicePathProtocolGuid
+[Guids]
+  gEfiConsoleInDeviceGuid
+[Depex]
+  TRUE

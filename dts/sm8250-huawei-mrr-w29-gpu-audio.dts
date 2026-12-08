@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * MRR-W29 feature profile.
+ *
+ * This is separate from the conservative bring-up DTB. It enables the
+ * SM8250 Adreno 650/GMU and Qualcomm audio path. The GPU pieces follow the
+ * working DBY-W09 port; SmartPA topology follows Huawei's released MRR-W29
+ * VA source (all four parts on vendor se3_i2c, mainline i2c3).
+ *
+ * Firmware remains a separate, device-specific input and is not invented by
+ * this file.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-bringup.dts"
+
+/* Use the relocatable ADSP carveout that was validated in v28.  The template
+ * 0x8bb00000 reservation overlaps the EFI/HLOS boundary and leaves ADSP
+ * stopped, which in turn prevents the ASoC CPU DAIs from registering. */
+/delete-node/ &slpi_mem;
+/delete-node/ &adsp_mem;
+/delete-node/ &spss_mem;
+&{/} {
+	reserved-memory {
+		slpi_mem: slpi@88c00000 {
+			reg = <0x0 0x88c00000 0x0 0x1500000>;
+			no-map;
+		};
+		adsp_mem: adsp@8a100000 {
+			reg = <0x0 0x8a100000 0x0 0x1d00000>;
+			no-map;
+		};
+		spss_mem: spss@8be00000 {
+			reg = <0x0 0x8be00000 0x0 0x100000>;
+			no-map;
+		};
+	};
+};
+
+&gpu {
+	status = "okay";
+};
+
+&gmu {
+	status = "okay";
+};
+
+&gpu_zap_shader {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/a650_zap.mdt";
+};
+
+&adsp {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/adsp.mdt";
+};
+
+/* The stock ADSP exposes the audio APR services directly, but does not
+ * publish the PDR service-locator paths expected by the generic SM8250 DT.
+ * Without these deletions APR waits forever and q6afe/q6asm never register,
+ * leaving the machine card deferred. Register the services directly once the
+ * remoteproc is up. */
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@3} {
+	/delete-property/ qcom,protection-domain;
+};
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@4} {
+	/delete-property/ qcom,protection-domain;
+};
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@7} {
+	/delete-property/ qcom,protection-domain;
+};
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@8} {
+	/delete-property/ qcom,protection-domain;
+};
+
+&slpi {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/slpi.mdt";
+};
+
+&cdsp {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/cdsp.mdt";
+};
+
+&venus {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/venus.mdt";
+};
+
+&sound {
+	status = "okay";
+	compatible = "huawei,mrr-kona-snd";
+	/* Preserve the validated WCD microphone graph and routes.  The Primary
+	 * speaker experiment must not remove or replace the capture path. */
+	audio-routing =
+		"AMIC1", "MIC BIAS1",
+		"AMIC2", "MIC BIAS2",
+		"AMIC3", "MIC BIAS3",
+		"AMIC4", "MIC BIAS3",
+		"AMIC5", "MIC BIAS4",
+		"ADC1", "AMIC1",
+		"ADC2", "AMIC2",
+		"ADC3", "AMIC3",
+		"ADC4", "AMIC4",
+		"TX SWR_ADC0", "ADC1_OUTPUT",
+		"TX SWR_ADC1", "ADC2_OUTPUT",
+		"TX SWR_ADC2", "ADC3_OUTPUT",
+		"TX SWR_ADC3", "ADC4_OUTPUT",
+		"Primary TDM0 Playback", "MultiMedia1 Playback";
+	/* Replace only the inherited speaker backend; WCD capture/playback remain. */
+	/delete-node/ speaker-dai-link;
+
+	/* MRR's four SmartPA devices use the Primary TDM playback link. */
+	speaker-dai-link {
+		link-name = "Primary TDM0 Playback";
+		no-pcm;
+
+		cpu {
+			sound-dai = <&q6afedai PRIMARY_TDM_RX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&aw1852_0>, <&aw1852_1>,
+				<&aw1852_2>, <&aw1852_3>;
+		};
+	};
+
+};
+
+/* The base MRR tree contains AW88261 placeholders; do not probe them. */
+&aw88261_pr { status = "disabled"; };
+&aw88261_sl { status = "disabled"; };
+&aw88261_pl { status = "disabled"; };
+&aw88261_sr { status = "disabled"; };
+
+/* MRR's four SmartPA devices are all on vendor qupv3_se3_i2c. */
+&i2c1 {
+	status = "disabled";
+};
+
+/* The built-in microphones are on the WCD938x/SoundWire capture path. Keep
+ * the speaker path on SmartPA, but bring up the codec and TX macro so the
+ * WCD Capture DAI can register. */
+&wcd938x { status = "okay"; };
+&swr1 { status = "okay"; };
+&swr2 { status = "okay"; };
+&rxmacro { status = "okay"; };
+&txmacro { status = "okay"; };
+&vamacro { status = "okay"; };
+
+&i2c3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+
+	/* The four MRR SmartPAs report PID 0x1852 at 0x30..0x33. */
+	/delete-node/ speaker-amp@34;
+	/delete-node/ speaker-amp@35;
+
+	aw1852_0: amplifier@30 {
+		compatible = "awinic,aw882xx_smartpa";
+		reg = <0x30>;
+		#sound-dai-cells = <0>;
+		sound-channel = <0>;
+		sync-flag = <1>;
+	};
+	aw1852_1: amplifier@31 {
+		compatible = "awinic,aw882xx_smartpa";
+		reg = <0x31>;
+		#sound-dai-cells = <0>;
+		sound-channel = <1>;
+		sync-flag = <1>;
+	};
+	aw1852_2: amplifier@32 {
+		compatible = "awinic,aw882xx_smartpa";
+		reg = <0x32>;
+		#sound-dai-cells = <0>;
+		sound-channel = <2>;
+		sync-flag = <1>;
+	};
+	aw1852_3: amplifier@33 {
+		compatible = "awinic,aw882xx_smartpa";
+		reg = <0x33>;
+		#sound-dai-cells = <0>;
+		sound-channel = <3>;
+		sync-flag = <1>;
+	};
+};
+
+/* Huawei's four amps share an active-high reset on GPIO109. */
+&tlmm {
+	mrr_smartpa_reset_hog {
+		gpio-hog;
+		gpios = <109 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "mrr-smartpa-reset";
+	};
+
+	mrr_smartpa_irq_default: mrr-smartpa-irq-default {
+		pins = "gpio126", "gpio110", "gpio112", "gpio158";
+		function = "gpio";
+		bias-pull-up;
+		input-enable;
+	};
+};
+

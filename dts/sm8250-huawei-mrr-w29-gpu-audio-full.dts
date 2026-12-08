@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* MRR-W29 full audio profile: four AW88261 speakers plus WCD938x mics. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-bringup.dts"
+
+/* Keep the tested GPU/ADSP carveouts from the working desktop profile. */
+/delete-node/ &slpi_mem;
+/delete-node/ &adsp_mem;
+/delete-node/ &spss_mem;
+&{/} {
+	reserved-memory {
+		slpi_mem: slpi@88c00000 {
+			reg = <0x0 0x88c00000 0x0 0x1500000>;
+			no-map;
+		};
+		adsp_mem: adsp@8a100000 {
+			reg = <0x0 0x8a100000 0x0 0x1d00000>;
+			no-map;
+		};
+		spss_mem: spss@8be00000 {
+			reg = <0x0 0x8be00000 0x0 0x100000>;
+			no-map;
+		};
+	};
+};
+
+&gpu { status = "okay"; };
+&gmu { status = "okay"; };
+&gpu_zap_shader {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/a650_zap.mdt";
+};
+
+&adsp {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/adsp.mdt";
+};
+&slpi {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/slpi.mdt";
+};
+&cdsp {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/cdsp.mdt";
+};
+&venus {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/venus.mdt";
+};
+
+/* Huawei's ADSP publishes APR audio services directly. */
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@3} {
+	/delete-property/ qcom,protection-domain;
+};
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@4} {
+	/delete-property/ qcom,protection-domain;
+};
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@7} {
+	/delete-property/ qcom,protection-domain;
+};
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@8} {
+	/delete-property/ qcom,protection-domain;
+};
+
+/* Re-enable the two I2C buses carrying the four MRR AW88261 parts. */
+&i2c1 { status = "okay"; };
+&i2c3 { status = "okay"; };
+
+/* The full graph is defined in the common MRR DTS: Primary TDM speaker link,
+ * WCD playback and WCD capture.  Explicitly enable every audio component. */
+&sound { status = "okay"; };
+&wcd938x { status = "okay"; };
+&swr1 { status = "okay"; };
+&swr2 { status = "okay"; };
+&rxmacro { status = "okay"; };
+&txmacro { status = "okay"; };
+&vamacro { status = "okay"; };
+
+&tlmm {
+	wcd938x_reset_default: wcd938x-reset-default-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <16>;
+		output-high;
+	};
+	wcd938x_reset_sleep: wcd938x-reset-sleep-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+		output-low;
+	};
+};
+
+&wcd938x {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&wcd938x_reset_default>;
+	pinctrl-1 = <&wcd938x_reset_sleep>;
+};

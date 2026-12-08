@@ -1,0 +1,641 @@
+diff --git a/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h b/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h
+index 45850f2d4..591ebac1e 100644
+--- a/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h
++++ b/include/dt-bindings/sound/qcom,q6dsp-lpass-ports.h
+@@ -153,6 +153,12 @@
+ #define SENARY_MI2S_RX		147
+ #define SENARY_MI2S_TX		148
+ 
++/* Virtual AFE ports used by Qualcomm Bluetooth A2DP offload.  These are
++ * intentionally above the existing LPI MI2S range; the DSP IDs are 0x400e
++ * and 0x400f, not physical SLIMbus controller ports. */
++#define SLIMBUS_7_RX		150
++#define SLIMBUS_7_TX		151
++
+ #define LPASS_CLK_ID_PRI_MI2S_IBIT	1
+ #define LPASS_CLK_ID_PRI_MI2S_EBIT	2
+ #define LPASS_CLK_ID_SEC_MI2S_IBIT	3
+diff --git a/sound/soc/codecs/Kconfig b/sound/soc/codecs/Kconfig
+index e4d139108..f335cce1f 100644
+--- a/sound/soc/codecs/Kconfig
++++ b/sound/soc/codecs/Kconfig
+@@ -704,6 +704,15 @@ config SND_SOC_AW88261
+ 	  boost converter can be adjusted smartly according to
+ 	  the input amplitude.
+ 
++config SND_SOC_AW882XX
++	bool "Awinic AW882xx PID1852 Smart PA"
++	depends on I2C
++	select REGMAP_I2C
++	help
++	  Enable the mainline-compatible AW882xx codec used by the Huawei
++	  MatePad MRR-W29.  The board contains four AW88262 parts reporting
++	  product ID 0x1852.
++
+ config SND_SOC_AW88081
+ 	tristate "Soc Audio for awinic aw88081/aw88083"
+ 	depends on I2C
+diff --git a/sound/soc/codecs/Makefile b/sound/soc/codecs/Makefile
+index aa0396e5b..bf622abe8 100644
+--- a/sound/soc/codecs/Makefile
++++ b/sound/soc/codecs/Makefile
+@@ -54,6 +54,15 @@ snd-soc-aw88395-lib-y := aw88395/aw88395_lib.o \
+ snd-soc-aw88395-y := aw88395/aw88395.o
+ snd-soc-aw88166-y := aw88166.o
+ snd-soc-aw88261-y := aw88261.o
++snd-soc-aw882xx-y := aw882xx_vendor/src/aw882xx.o \
++	aw882xx_vendor/src/aw882xx_init.o \
++	aw882xx_vendor/src/aw882xx_device.o \
++	aw882xx_vendor/src/aw882xx_dsp.o \
++	aw882xx_vendor/src/aw882xx_calib.o \
++	aw882xx_vendor/src/aw882xx_bin_parse.o \
++	aw882xx_vendor/src/aw882xx_monitor.o \
++	aw882xx_vendor/src/aw882xx_spin.o
++ccflags-y += -I$(src)/aw882xx_vendor/inc -I$(src)/aw882xx_vendor
+ snd-soc-aw88399-y := aw88399.o
+ snd-soc-bd28623-y := bd28623.o
+ snd-soc-bt-sco-y := bt-sco.o
+@@ -495,6 +504,7 @@ obj-$(CONFIG_SND_SOC_AW88395_LIB) += snd-soc-aw88395-lib.o
+ obj-$(CONFIG_SND_SOC_AW88395)	+=snd-soc-aw88395.o
+ obj-$(CONFIG_SND_SOC_AW88166)	+=snd-soc-aw88166.o
+ obj-$(CONFIG_SND_SOC_AW88261)	+=snd-soc-aw88261.o
++obj-$(CONFIG_SND_SOC_AW882XX)	+=snd-soc-aw882xx.o
+ obj-$(CONFIG_SND_SOC_AW88399)	+= snd-soc-aw88399.o
+ obj-$(CONFIG_SND_SOC_BD28623)	+= snd-soc-bd28623.o
+ obj-$(CONFIG_SND_SOC_BT_SCO)	+= snd-soc-bt-sco.o
+diff --git a/sound/soc/qcom/Kconfig b/sound/soc/qcom/Kconfig
+index e6e24f3b9..b1ebcd446 100644
+--- a/sound/soc/qcom/Kconfig
++++ b/sound/soc/qcom/Kconfig
+@@ -240,6 +240,16 @@ config SND_SOC_SC7280
+ 	  SC7280 SoC-based systems.
+ 	  Say Y or M if you want to use audio device on this SoCs.
+ 
++config SND_SOC_MRR_KONA
++	tristate "Huawei MRR-W29 Kona audio machine driver"
++	depends on QCOM_APR && SOUNDWIRE
++	depends on COMMON_CLK
++	select SND_SOC_QDSP6
++	select SND_SOC_QCOM_COMMON
++	select SND_SOC_QCOM_SDW
++	help
++	  MRR-W29 machine parameters for the mainline Q6/ASoC transport.
++
+ config SND_SOC_X1E80100
+ 	tristate "SoC Machine driver for X1E80100 boards"
+ 	depends on QCOM_APR && SOUNDWIRE
+diff --git a/sound/soc/qcom/Makefile b/sound/soc/qcom/Makefile
+index 985ce2ae2..b95475f34 100644
+--- a/sound/soc/qcom/Makefile
++++ b/sound/soc/qcom/Makefile
+@@ -26,6 +26,7 @@ snd-soc-sc7180-y := sc7180.o
+ snd-soc-sc7280-y := sc7280.o
+ snd-soc-sdm845-y := sdm845.o
+ snd-soc-sm8250-y := sm8250.o
++snd-soc-mrr-kona-y := mrr-kona.o
+ snd-soc-sc8280xp-y := sc8280xp.o
+ snd-soc-qcom-common-y := common.o
+ snd-soc-qcom-sdw-y := sdw.o
+@@ -40,6 +41,7 @@ obj-$(CONFIG_SND_SOC_SC7280) += snd-soc-sc7280.o
+ obj-$(CONFIG_SND_SOC_SC8280XP) += snd-soc-sc8280xp.o
+ obj-$(CONFIG_SND_SOC_SDM845) += snd-soc-sdm845.o
+ obj-$(CONFIG_SND_SOC_SM8250) += snd-soc-sm8250.o
++obj-$(CONFIG_SND_SOC_MRR_KONA) += snd-soc-mrr-kona.o
+ obj-$(CONFIG_SND_SOC_QCOM_COMMON) += snd-soc-qcom-common.o
+ obj-$(CONFIG_SND_SOC_QCOM_SDW) += snd-soc-qcom-sdw.o
+ obj-$(CONFIG_SND_SOC_X1E80100) += snd-soc-x1e80100.o
+diff --git a/sound/soc/qcom/common.h b/sound/soc/qcom/common.h
+index ee6662885..e34d2a87f 100644
+--- a/sound/soc/qcom/common.h
++++ b/sound/soc/qcom/common.h
+@@ -7,7 +7,7 @@
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <sound/soc.h>
+ 
+-#define LPASS_MAX_PORT			(SENARY_MI2S_TX + 1)
++#define LPASS_MAX_PORT			(SLIMBUS_7_TX + 1)
+ 
+ int qcom_snd_parse_of(struct snd_soc_card *card);
+ int qcom_snd_wcd_jack_setup(struct snd_soc_pcm_runtime *rtd,
+diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
+index a0d21034a..e6ac404bd 100644
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -278,6 +278,30 @@ static int q6tdm_hw_params(struct snd_pcm_substream *substream,
+ 	tdm->data_align_type = dai_data->priv[dai->id].data_align;
+ 	tdm->sync_src = dai_data->priv[dai->id].sync_src;
+ 	tdm->sync_mode = dai_data->priv[dai->id].sync_mode;
++	tdm->ctrl_data_out_enable = dai_data->priv[dai->id].data_out_enable;
++	tdm->ctrl_invert_sync = dai_data->priv[dai->id].invert_sync;
++	tdm->ctrl_data_delay = dai_data->priv[dai->id].data_delay;
++
++	/*
++	 * MRR-W29 speaker frame is fixed: four 32-bit slots, one per AW88262.
++	 * The DSP rejects a port whose channel count / slot map does not match
++	 * the four-channel AFE group it was enabled in, so do not inherit the
++	 * PCM parameters here (stereo/S16 defaults otherwise narrow the port
++	 * config and the slot mapping comes back with EBADPARAM -22).
++	 */
++	if (dai->id == PRIMARY_TDM_RX_0 || dai->id == TERTIARY_TDM_RX_0) {
++		int i;
++
++		tdm->num_channels = 4;
++		tdm->bit_width = 32;
++		tdm->nslots_per_frame = 4;
++		tdm->slot_width = 32;
++		tdm->slot_mask = 0xf;
++		for (i = 0; i < 4; i++)
++			tdm->ch_mapping[i] = i * 4;
++		for (i = 4; i < AFE_PORT_MAX_AUDIO_CHAN_CNT; i++)
++			tdm->ch_mapping[i] = Q6AFE_CMAP_INVALID;
++	}
+ 
+ 	return 0;
+ }
+@@ -406,6 +430,8 @@ static int q6afe_dai_prepare(struct snd_pcm_substream *substream,
+ 					&dai_data->port_config[dai->id].hdmi);
+ 		break;
+ 	case SLIMBUS_0_RX ... SLIMBUS_6_TX:
++	case SLIMBUS_7_RX:
++	case SLIMBUS_7_TX:
+ 		q6afe_slim_port_prepare(dai_data->port[dai->id],
+ 					&dai_data->port_config[dai->id].slim);
+ 		break;
+@@ -527,6 +553,7 @@ static const struct snd_soc_dapm_route q6afe_dapm_routes[] = {
+ 	{"Slimbus4 Playback", NULL, "SLIMBUS_4_RX"},
+ 	{"Slimbus5 Playback", NULL, "SLIMBUS_5_RX"},
+ 	{"Slimbus6 Playback", NULL, "SLIMBUS_6_RX"},
++	{"Slimbus7 Playback", NULL, "SLIMBUS_7_RX"},
+ 
+ 	{"SLIMBUS_0_TX", NULL, "Slimbus Capture"},
+ 	{"SLIMBUS_1_TX", NULL, "Slimbus1 Capture"},
+@@ -535,6 +562,7 @@ static const struct snd_soc_dapm_route q6afe_dapm_routes[] = {
+ 	{"SLIMBUS_4_TX", NULL, "Slimbus4 Capture"},
+ 	{"SLIMBUS_5_TX", NULL, "Slimbus5 Capture"},
+ 	{"SLIMBUS_6_TX", NULL, "Slimbus6 Capture"},
++	{"SLIMBUS_7_TX", NULL, "Slimbus7 Capture"},
+ 
+ 	{"Primary MI2S Playback", NULL, "PRI_MI2S_RX"},
+ 	{"Secondary MI2S Playback", NULL, "SEC_MI2S_RX"},
+@@ -766,6 +794,7 @@ static const struct snd_soc_dapm_widget q6afe_dai_widgets[] = {
+ 	SND_SOC_DAPM_AIF_IN("SLIMBUS_4_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("SLIMBUS_5_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("SLIMBUS_6_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("SLIMBUS_7_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_0_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_1_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_2_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+@@ -773,6 +802,7 @@ static const struct snd_soc_dapm_widget q6afe_dai_widgets[] = {
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_4_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_5_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SLIMBUS_6_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_OUT("SLIMBUS_7_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("SEN_MI2S_RX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_OUT("SEN_MI2S_TX", NULL, 0, SND_SOC_NOPM, 0, 0),
+ 	SND_SOC_DAPM_AIF_IN("QUIN_MI2S_RX", NULL,
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+index 9c48804da..6dcba1a4f 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -33,6 +33,12 @@
+ #define AFE_PARAM_ID_HDMI_CONFIG	0x00010210
+ #define AFE_MODULE_AUDIO_DEV_INTERFACE	0x0001020C
+ #define AFE_MODULE_TDM			0x0001028A
++#define AFE_MODULE_GROUP_DEVICE		0x00010254
++#define AFE_PARAM_ID_GROUP_DEVICE_ENABLE	0x00010256
++#define AFE_PARAM_ID_GROUP_DEVICE_TDM_CONFIG	0x0001029E
++#define AFE_API_VERSION_GROUP_DEVICE_TDM_CONFIG	0x1
++#define AFE_GROUP_DEVICE_NUM_PORTS	8
++#define AFE_PORT_INVALID		0xFFFF
+ 
+ #define AFE_PARAM_ID_CDC_SLIMBUS_SLAVE_CFG 0x00010235
+ #define AFE_PARAM_ID_USB_AUDIO_DEV_PARAMS    0x000102A5
+@@ -120,6 +126,9 @@
+ #define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_RX      0x400c
+ /* SLIMbus Tx port on channel 6. */
+ #define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_TX      0x400d
++/* Qualcomm CAF Bluetooth A2DP offload ports. */
++#define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_RX      0x400e
++#define AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_TX      0x400f
+ #define AFE_PORT_ID_PRIMARY_MI2S_RX         0x1000
+ #define AFE_PORT_ID_PRIMARY_MI2S_TX         0x1001
+ #define AFE_PORT_ID_SECONDARY_MI2S_RX       0x1002
+@@ -514,6 +523,24 @@ struct afe_param_id_tdm_cfg {
+ 	u32	slot_mask;
+ } __packed;
+ 
++struct afe_param_id_group_device_tdm_cfg {
++	u32	group_device_cfg_minor_version;
++	u16	group_id;
++	u16	reserved;
++	u16	port_id[AFE_GROUP_DEVICE_NUM_PORTS];
++	u32	num_channels;
++	u32	sample_rate;
++	u32	bit_width;
++	u16	nslots_per_frame;
++	u16	slot_width;
++	u32	slot_mask;
++} __packed;
++
++struct afe_group_device_enable {
++	u16	group_id;
++	u16	enable;
++} __packed;
++
+ struct afe_param_id_cdc_dma_cfg {
+ 	u32	cdc_dma_cfg_minor_version;
+ 	u32	sample_rate;
+@@ -701,6 +728,10 @@ static struct afe_port_map port_maps[AFE_PORT_MAX] = {
+ 				SLIMBUS_5_TX, 0, 1},
+ 	[SLIMBUS_6_TX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_TX,
+ 				SLIMBUS_6_TX, 0, 1},
++	[SLIMBUS_7_RX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_RX,
++				SLIMBUS_7_RX, 1, 1},
++	[SLIMBUS_7_TX] = { AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_TX,
++				SLIMBUS_7_TX, 0, 1},
+ 	[PRIMARY_MI2S_RX] = { AFE_PORT_ID_PRIMARY_MI2S_RX,
+ 				PRIMARY_MI2S_RX, 1, 1},
+ 	[PRIMARY_MI2S_TX] = { AFE_PORT_ID_PRIMARY_MI2S_TX,
+@@ -1293,6 +1324,68 @@ EXPORT_SYMBOL_GPL(q6afe_port_set_sysclk);
+  *
+  * Return: Will be an negative on packet size on success.
+  */
++static bool q6afe_is_tdm_port(int port_id)
++{
++	return port_id >= AFE_PORT_ID_PRIMARY_TDM_RX &&
++	       port_id <= AFE_PORT_ID_QUINARY_TDM_TX_7;
++}
++
++/* RX_0..7 = base + 0, 2 .. 0xe and TX = base + 1 .. 0xf; group = port + 0x100 */
++static u16 q6afe_tdm_group_id(int port_id)
++{
++	return (port_id & ~0xe) + 0x100;
++}
++
++static int q6afe_tdm_group_enable(struct q6afe_port *port, bool enable)
++{
++	struct afe_group_device_enable en = {
++		.group_id = q6afe_tdm_group_id(port->id),
++		.enable = enable,
++	};
++	int ret, i;
++
++	if (enable) {
++		struct afe_param_id_tdm_cfg *tdm = &port->port_cfg.tdm_cfg;
++		struct afe_param_id_group_device_tdm_cfg cfg = {
++			.group_device_cfg_minor_version =
++				AFE_API_VERSION_GROUP_DEVICE_TDM_CONFIG,
++			.group_id = en.group_id,
++			.num_channels = tdm->nslots_per_frame,
++			.sample_rate = tdm->sample_rate,
++			.bit_width = tdm->slot_width,
++			.nslots_per_frame = tdm->nslots_per_frame,
++			.slot_width = tdm->slot_width,
++			.slot_mask = tdm->slot_mask,
++		};
++
++		cfg.port_id[0] = port->id;
++		for (i = 1; i < AFE_GROUP_DEVICE_NUM_PORTS; i++)
++			cfg.port_id[i] = AFE_PORT_INVALID;
++		dev_info(port->afe->dev,
++			 "TDM group cfg: port=0x%x group=0x%x channels=%u rate=%u "
++			 "bit_width=%u slots=%u slot_width=%u mask=0x%x\n",
++			 port->id, cfg.group_id, cfg.num_channels, cfg.sample_rate,
++			 cfg.bit_width, cfg.nslots_per_frame, cfg.slot_width,
++			 cfg.slot_mask);
++		ret = q6afe_port_set_param(port, &cfg,
++					   AFE_PARAM_ID_GROUP_DEVICE_TDM_CONFIG,
++					   AFE_MODULE_GROUP_DEVICE, sizeof(cfg));
++		dev_info(port->afe->dev, "TDM group cfg ret=%d port=0x%x group=0x%x\n",
++			 ret, port->id, cfg.group_id);
++		if (ret)
++			return ret;
++	}
++
++	ret = q6afe_port_set_param(port, &en, AFE_PARAM_ID_GROUP_DEVICE_ENABLE,
++				   AFE_MODULE_GROUP_DEVICE, sizeof(en));
++	dev_info(port->afe->dev, "TDM group enable ret=%d group=0x%x enable=%u\n",
++		 ret, en.group_id, en.enable);
++	if (ret)
++		dev_err(port->afe->dev, "TDM group 0x%x %s failed %d\n",
++			en.group_id, enable ? "enable" : "disable", ret);
++	return ret;
++}
++
+ int q6afe_port_stop(struct q6afe_port *port)
+ {
+ 	struct afe_port_cmd_device_stop *stop;
+@@ -1330,6 +1423,8 @@ int q6afe_port_stop(struct q6afe_port *port)
+ 	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_STOP);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE close failed %d\n", ret);
++	else if (q6afe_is_tdm_port(port_id))
++		q6afe_tdm_group_enable(port, false);
+ 
+ 	return ret;
+ }
+@@ -1380,6 +1475,9 @@ void q6afe_tdm_port_prepare(struct q6afe_port *port,
+ 	pcfg->tdm_cfg.sync_mode = cfg->sync_mode;
+ 	pcfg->tdm_cfg.sync_src = cfg->sync_src;
+ 	pcfg->tdm_cfg.nslots_per_frame = cfg->nslots_per_frame;
++	pcfg->tdm_cfg.ctrl_data_out_enable = cfg->ctrl_data_out_enable;
++	pcfg->tdm_cfg.ctrl_invert_sync_pulse = cfg->ctrl_invert_sync;
++	pcfg->tdm_cfg.ctrl_sync_data_delay = cfg->ctrl_data_delay;
+ 
+ 	pcfg->tdm_cfg.slot_width = cfg->slot_width;
+ 	pcfg->tdm_cfg.slot_mask = cfg->slot_mask;
+@@ -1393,6 +1491,20 @@ void q6afe_tdm_port_prepare(struct q6afe_port *port,
+ 	port->scfg->data_align_type = cfg->data_align_type;
+ 	memcpy(port->scfg->ch_mapping, cfg->ch_mapping,
+ 			sizeof(u16) * AFE_PORT_MAX_AUDIO_CHAN_CNT);
++	dev_info(port->afe->dev,
++		 "TDM payload: port=0x%x rate=%u channels=%u bit_width=%u "
++		 "format=%u sync_mode=%u sync_src=%u slots=%u data_out=%u "
++		 "invert=%u delay=%u slot_width=%u mask=0x%x map=%u,%u,%u,%u\n",
++		 port->id, pcfg->tdm_cfg.sample_rate, pcfg->tdm_cfg.num_channels,
++		 pcfg->tdm_cfg.bit_width, pcfg->tdm_cfg.data_format,
++		 pcfg->tdm_cfg.sync_mode, pcfg->tdm_cfg.sync_src,
++		 pcfg->tdm_cfg.nslots_per_frame,
++		 pcfg->tdm_cfg.ctrl_data_out_enable,
++		 pcfg->tdm_cfg.ctrl_invert_sync_pulse,
++		 pcfg->tdm_cfg.ctrl_sync_data_delay, pcfg->tdm_cfg.slot_width,
++		 pcfg->tdm_cfg.slot_mask, port->scfg->ch_mapping[0],
++		 port->scfg->ch_mapping[1], port->scfg->ch_mapping[2],
++		 port->scfg->ch_mapping[3]);
+ }
+ EXPORT_SYMBOL_GPL(q6afe_tdm_port_prepare);
+ 
+@@ -1691,9 +1803,19 @@ int q6afe_port_start(struct q6afe_port *port)
+ 	struct apr_pkt *pkt;
+ 	int pkt_size;
+ 
++	if (q6afe_is_tdm_port(port_id)) {
++		ret = q6afe_tdm_group_enable(port, true);
++		if (ret)
++			return ret;
++	}
++
+ 	ret  = q6afe_port_set_param_v2(port, &port->port_cfg, param_id,
+ 				       AFE_MODULE_AUDIO_DEV_INTERFACE,
+ 				       sizeof(port->port_cfg));
++	if (q6afe_is_tdm_port(port_id))
++		dev_info(afe->dev,
++			 "TDM config ret=%d port=0x%x param=0x%x payload=%zu\n",
++			 ret, port_id, param_id, sizeof(port->port_cfg));
+ 	if (ret) {
+ 		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
+ 			port_id, ret);
+@@ -1701,9 +1823,18 @@ int q6afe_port_start(struct q6afe_port *port)
+ 	}
+ 
+ 	if (port->scfg) {
++		dev_info(afe->dev,
++			 "TDM slot mapping: port=0x%x channels=%u bitwidth=%u "
++			 "align=%u map=%u,%u,%u,%u\n", port_id,
++			 port->scfg->num_channels, port->scfg->bitwidth,
++			 port->scfg->data_align_type, port->scfg->ch_mapping[0],
++			 port->scfg->ch_mapping[1], port->scfg->ch_mapping[2],
++			 port->scfg->ch_mapping[3]);
+ 		ret  = q6afe_port_set_param_v2(port, port->scfg,
+ 					AFE_PARAM_ID_PORT_SLOT_MAPPING_CONFIG,
+ 					AFE_MODULE_TDM, sizeof(*port->scfg));
++		dev_info(afe->dev, "TDM slot mapping ret=%d port=0x%x\n",
++			 ret, port_id);
+ 		if (ret) {
+ 			dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
+ 			port_id, ret);
+@@ -1731,6 +1862,8 @@ int q6afe_port_start(struct q6afe_port *port)
+ 	start->port_id = port_id;
+ 
+ 	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_DEVICE_START);
++	dev_info(afe->dev, "TDM DEVICE_START ret=%d port=0x%x token=%d\n",
++		 ret, port_id, port->token);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
+ 			port_id, ret);
+@@ -1781,6 +1914,7 @@ struct q6afe_port *q6afe_port_get_from_id(struct device *dev, int id)
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_4_TX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_5_TX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_TX:
++	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_TX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_0_RX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_1_RX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_2_RX:
+@@ -1788,6 +1922,7 @@ struct q6afe_port *q6afe_port_get_from_id(struct device *dev, int id)
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_4_RX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_5_RX:
+ 	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_6_RX:
++	case AFE_PORT_ID_SLIMBUS_MULTI_CHAN_7_RX:
+ 		cfg_type = AFE_PARAM_ID_SLIMBUS_CONFIG;
+ 		break;
+ 
+@@ -1863,6 +1998,9 @@ int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 	if (!p)
+ 		return -ENOMEM;
+ 
++	if (!client_handle)
++		return -EINVAL;
++
+ 	pkt = p;
+ 	vote_cfg = p + APR_HDR_SIZE;
+ 
+@@ -1898,11 +2036,6 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 	if (!p)
+ 		return -ENOMEM;
+ 
+-	if (!client_handle)
+-		return -EINVAL;
+-
+-	*client_handle = 0;
+-
+ 	pkt = p;
+ 	vote_cfg = p + APR_HDR_SIZE;
+ 
+diff --git a/sound/soc/qcom/qdsp6/q6afe.h b/sound/soc/qcom/qdsp6/q6afe.h
+index 0b8c3ec13..805a08b5e 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.h
++++ b/sound/soc/qcom/qdsp6/q6afe.h
+@@ -194,6 +194,9 @@ struct q6afe_tdm_cfg {
+ 	u16	slot_mask;
+ 	u32	data_align_type;
+ 	u16	ch_mapping[AFE_MAX_CHAN_COUNT];
++	u16	ctrl_data_out_enable;
++	u16	ctrl_invert_sync;
++	u16	ctrl_data_delay;
+ };
+ 
+ struct q6afe_cdc_dma_cfg {
+diff --git a/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c b/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
+index e5cd82f77..5aee7693e 100644
+--- a/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
++++ b/sound/soc/qcom/qdsp6/q6dsp-lpass-ports.c
+@@ -383,6 +383,36 @@ static struct snd_soc_dai_driver q6dsp_audio_fe_dais[] = {
+ 			.rate_min = 8000,
+ 			.rate_max = 192000,
+ 		},
++	}, {
++		.playback = {
++			.stream_name = "Slimbus7 Playback",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++					 SNDRV_PCM_RATE_48000 | SNDRV_PCM_RATE_96000 |
++					 SNDRV_PCM_RATE_192000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE |
++					   SNDRV_PCM_FMTBIT_S24_LE,
++			.channels_min = 1,
++			.channels_max = 2,
++			.rate_min = 8000,
++			.rate_max = 192000,
++		},
++		.name = "SLIMBUS_7_RX",
++		.id = SLIMBUS_7_RX,
++	}, {
++		.name = "SLIMBUS_7_TX",
++		.id = SLIMBUS_7_TX,
++		.capture = {
++			.stream_name = "Slimbus7 Capture",
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++					 SNDRV_PCM_RATE_48000 | SNDRV_PCM_RATE_96000 |
++					 SNDRV_PCM_RATE_192000,
++			.formats = SNDRV_PCM_FMTBIT_S16_LE |
++					   SNDRV_PCM_FMTBIT_S24_LE,
++			.channels_min = 1,
++			.channels_max = 2,
++			.rate_min = 8000,
++			.rate_max = 192000,
++		},
+ 	}, {
+ 		.playback = {
+ 			.stream_name = "Primary MI2S Playback",
+@@ -706,6 +736,8 @@ struct snd_soc_dai_driver *q6dsp_audio_ports_set_config(struct device *dev,
+ 			q6dsp_audio_fe_dais[i].ops = cfg->q6hdmi_ops;
+ 			break;
+ 		case SLIMBUS_0_RX ... SLIMBUS_6_TX:
++		case SLIMBUS_7_RX:
++		case SLIMBUS_7_TX:
+ 			q6dsp_audio_fe_dais[i].ops = cfg->q6slim_ops;
+ 			break;
+ 		case SENARY_MI2S_RX ... SENARY_MI2S_TX:
+diff --git a/sound/soc/qcom/qdsp6/q6routing.c b/sound/soc/qcom/qdsp6/q6routing.c
+index 738622604..d203d5d56 100644
+--- a/sound/soc/qcom/qdsp6/q6routing.c
++++ b/sound/soc/qcom/qdsp6/q6routing.c
+@@ -373,6 +373,18 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
+ 	}
+ 
+ 	session = &routing_data->sessions[stream_id - 1];
++	/* MRR-W29 has no userspace UCM mixer.  Its usable capture backend is
++	 * TX_CODEC_DMA_TX_3, and its speaker backend is PRIMARY_TDM_RX_0.  Make
++	 * both routes explicit when no mixer selection exists.  A userspace
++	 * selection still wins because this is only a fallback for port_id < 0. */
++	if (session->port_id < 0 &&
++	    fedai_id == MSM_FRONTEND_DAI_MULTIMEDIA1 &&
++	    stream_type == SNDRV_PCM_STREAM_CAPTURE)
++		session->port_id = TX_CODEC_DMA_TX_3;
++	if (session->port_id < 0 &&
++	    fedai_id == MSM_FRONTEND_DAI_MULTIMEDIA1 &&
++	    stream_type == SNDRV_PCM_STREAM_PLAYBACK)
++		session->port_id = PRIMARY_TDM_RX_0;
+ 	if (session->port_id < 0) {
+ 		dev_err(routing_data->dev, "Routing not setup for MultiMedia%d Session\n",
+ 			session->fedai_id);
+@@ -559,6 +571,9 @@ static const struct snd_kcontrol_new slimbus_5_rx_mixer_controls[] = {
+ static const struct snd_kcontrol_new slimbus_6_rx_mixer_controls[] = {
+ 	Q6ROUTING_RX_MIXERS(SLIMBUS_6_RX) };
+ 
++static const struct snd_kcontrol_new slimbus_7_rx_mixer_controls[] = {
++	Q6ROUTING_RX_MIXERS(SLIMBUS_7_RX) };
++
+ static const struct snd_kcontrol_new pri_tdm_rx_0_mixer_controls[] = {
+ 	Q6ROUTING_RX_MIXERS(PRIMARY_TDM_RX_0) };
+ 
+@@ -765,6 +780,9 @@ static const struct snd_soc_dapm_widget msm_qdsp6_widgets[] = {
+ 	SND_SOC_DAPM_MIXER("SLIMBUS_6_RX Audio Mixer", SND_SOC_NOPM, 0, 0,
+ 			   slimbus_6_rx_mixer_controls,
+ 			   ARRAY_SIZE(slimbus_6_rx_mixer_controls)),
++	SND_SOC_DAPM_MIXER("SLIMBUS_7_RX Audio Mixer", SND_SOC_NOPM, 0, 0,
++			   slimbus_7_rx_mixer_controls,
++			   ARRAY_SIZE(slimbus_7_rx_mixer_controls)),
+ 	SND_SOC_DAPM_MIXER("PRI_MI2S_RX Audio Mixer", SND_SOC_NOPM, 0, 0,
+ 			   primary_mi2s_rx_mixer_controls,
+ 			   ARRAY_SIZE(primary_mi2s_rx_mixer_controls)),
+@@ -967,6 +985,7 @@ static const struct snd_soc_dapm_route intercon[] = {
+ 	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_4_RX Audio Mixer", "SLIMBUS_4_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_5_RX Audio Mixer", "SLIMBUS_5_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_6_RX Audio Mixer", "SLIMBUS_6_RX"),
++	Q6ROUTING_RX_DAPM_ROUTE("SLIMBUS_7_RX Audio Mixer", "SLIMBUS_7_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("QUAT_MI2S_RX Audio Mixer", "QUAT_MI2S_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("QUIN_MI2S_RX Audio Mixer", "QUIN_MI2S_RX"),
+ 	Q6ROUTING_RX_DAPM_ROUTE("TERT_MI2S_RX Audio Mixer", "TERT_MI2S_RX"),
+@@ -1083,6 +1102,9 @@ static int routing_hw_params(struct snd_soc_component *component,
+ 	case SNDRV_PCM_FORMAT_S24_LE:
+ 			session->bits_per_sample = 24;
+ 		break;
++	case SNDRV_PCM_FORMAT_S32_LE:
++			session->bits_per_sample = 32;
++		break;
+ 	default:
+ 		break;
+ 	}
+diff --git a/sound/soc/qcom/sm8250.c b/sound/soc/qcom/sm8250.c
+index 138f09bf8..d658f9fbf 100644
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -18,6 +18,9 @@
+ 
+ #define MI2S_BCLK_RATE		1536000
+ #define TDM_BCLK_RATE		12288000
++#define MRR_PRI_TDM_BCLK_RATE	6144000
++#define MRR_PRI_TDM_SLOTS	4
++#define MRR_PRI_TDM_SLOT_WIDTH	32
+ 
+ static unsigned int tdm_slot_offset[8] = {0, 4, 8, 12, 16, 20, 24, 28};
+ 
+@@ -68,11 +71,12 @@ static int sm8250_tdm_snd_hw_params(struct snd_pcm_substream *substream,
+ 	int channels, slots, slot_width;
+ 
+ 	channels = params_channels(params);
+-	slots = 8;
++	slots = (cpu_dai->id == PRIMARY_TDM_RX_0) ? MRR_PRI_TDM_SLOTS : 8;
+ 	slot_width = 32;
+ 
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+-	  ret = snd_soc_dai_set_tdm_slot(cpu_dai, 0, 0x03,
++	  ret = snd_soc_dai_set_tdm_slot(cpu_dai, 0,
++	                  cpu_dai->id == PRIMARY_TDM_RX_0 ? 0x0f : 0x03,
+ 	                  slots, slot_width);
+ 	  if (ret < 0) {
+ 	          dev_err(rtd->dev, "%s: failed to set tdm slot, err:%d\n",
+@@ -120,7 +124,16 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 
+ 	rate->min = rate->max = 48000;
+ 	channels->min = channels->max = 2;
+-	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++	if (snd_soc_rtd_to_cpu(rtd, 0)->id == PRIMARY_TDM_RX_0) {
++		channels->min = channels->max = MRR_PRI_TDM_SLOTS;
++		snd_mask_none(fmt);
++		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);
++	} else if (snd_soc_rtd_to_cpu(rtd, 0)->id == TX_CODEC_DMA_TX_3) {
++		channels->min = channels->max = 4;
++		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++	} else {
++		snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++	}
+ 
+ 	return 0;
+ }
+@@ -185,12 +198,12 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
+ 	case PRIMARY_TDM_RX_0:
+ 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_DSP_A;
+ 		snd_soc_dai_set_sysclk(cpu_dai,
+-			Q6AFE_LPASS_CLK_ID_PRI_TDM_IBIT                           ,
+-			TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++			Q6AFE_LPASS_CLK_ID_PRI_TDM_IBIT,
++			MRR_PRI_TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+ 
+ 		for_each_rtd_codec_dais(rtd, j, codec_dai) {
+ 			ret = snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+-			snd_soc_dai_set_sysclk(codec_dai, 0, TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++			snd_soc_dai_set_sysclk(codec_dai, 0, MRR_PRI_TDM_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
+ 			if (ret < 0) {
+ 				dev_err(rtd->dev, "TDM fmt err:%d\n", ret);
+ 				return ret;

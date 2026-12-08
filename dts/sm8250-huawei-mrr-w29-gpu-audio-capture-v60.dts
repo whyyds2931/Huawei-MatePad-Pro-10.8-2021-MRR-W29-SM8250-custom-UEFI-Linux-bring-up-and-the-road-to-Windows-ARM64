@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* v60 recovery-safe audio bring-up: defer all LPASS/ADSP probes. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-capture-v59.dts"
+
+/* v59 reaches the recovery FIT but stalls in early RCU while the audio
+ * graph/ADSP is probing. Keep the desktop path boot-safe; a later overlay
+ * will enable the graph after userspace and the serial diagnostics are up. */
+&sound { status = "disabled"; };
+&rxmacro { status = "disabled"; };
+&txmacro { status = "disabled"; };
+&vamacro { status = "disabled"; };
+&swr1 { status = "disabled"; };
+&swr2 { status = "disabled"; };
+&wcd938x { status = "disabled"; };
+&adsp { status = "disabled"; };
+&slpi { status = "disabled"; };
+&cdsp { status = "disabled"; };
+&venus { status = "disabled"; };

@@ -1,0 +1,13 @@
+[Unit]
+Description=MRR paired backlight follows display power
+# mrr-peripherals itself runs After=multi-user.target. Ordering after it
+# here would cycle with this service's WantedBy=multi-user.target.
+# The worker safely waits until both DRM and backlight sysfs exist.
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/mrr-display-backlight.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

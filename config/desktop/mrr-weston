@@ -1,0 +1,305 @@
+#!/bin/bash
+# mrr-weston - Phase 4 gate runner for the MRR-W29 Arch image.
+#
+# Runs Weston on the real DRM backend and records evidence to /var/log/mrr/.
+#
+#   mrr-weston                 interactive run (Ctrl-C / Super+Q to stop)
+#   mrr-weston --gate [SECS]   timed run; on success writes the gate stamp
+#                              that mrr-desktop-mode enable requires
+#   mrr-weston --list-outputs  print DRM connectors and exit
+#
+# The gate stamp exists because the roadmap orders the work: Weston must be
+# validated before KWin/Plasma is allowed to become the default target.  A
+# timed run that keeps the hardware renderer for the whole duration without a
+# new GPU fault is the smallest defensible proof of that step.
+#
+# A gate run started from the serial console re-executes itself on a spare VT
+# (autologin, seat0) because libseat will not hand DRM master to a session that
+# logind has not attached to a seat.  See the "seat hand-off" section below.
+
+set -u
+
+MODE=interactive
+SECS=60
+LOG_DIR=/var/log/mrr
+STATE_DIR=/var/lib/mrr
+GATE_STAMP="$STATE_DIR/weston-gate-ok"
+INI=/etc/xdg/weston/weston.ini
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --gate)  MODE=gate; shift
+                 case "${1:-}" in
+                     ''|*[!0-9]*) : ;;
+                     *) SECS=$1; shift ;;
+                 esac ;;
+        --list-outputs) MODE=list; shift ;;
+        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+
+list_outputs() {
+    echo 'DRM connectors:'
+    for status in /sys/class/drm/card*/status; do
+        [ -e "$status" ] || continue
+        card=$(basename "$(dirname "$status")")
+        printf '  %-18s %s\n' "$card" "$(cat "$status" 2>/dev/null)"
+    done
+    echo
+    echo 'Devices:'
+    ls -l /dev/dri 2>/dev/null || echo '  /dev/dri missing'
+}
+
+if [ "$MODE" = list ]; then
+    list_outputs
+    exit 0
+fi
+
+# --- seat hand-off ---------------------------------------------------------
+# libseat only grants DRM master to a process whose session logind has attached
+# to a seat.  The serial console (ttyGS0) is not a VT, so a gate run started
+# there dies with "your system should either provide the logind D-Bus API, or
+# use seatd" -- which says nothing about the GPU and everything about where the
+# command was typed.  Hand the run to a getty on a spare VT started with
+# autologin: that session lands on seat0, and /etc/profile.d/mrr-autostart.sh
+# executes the one-shot script left in /run.  Nothing runs at boot; the unit is
+# started and stopped inside this hand-off, and MRR_WESTON_SEATED=1 stops the
+# child from handing off again.
+self_seat=skip
+self_sid=$(cat /proc/self/sessionid 2>/dev/null || echo 0)
+case "$self_sid" in
+    ''|0|4294967295) : ;;
+    *) self_seat=$(loginctl show-session "$self_sid" -p Seat --value 2>/dev/null || true) ;;
+esac
+
+if [ "$MODE" = gate ] && [ "${MRR_WESTON_SEATED:-0}" != 1 ] && [ "$(id -u)" = 0 ] &&
+   [ -d /run/systemd/system ] && [ -z "$self_seat" ]; then
+    gate_tty=${MRR_GATE_TTY:-tty2}
+    handed=/run/mrr-weston-handoff.txt
+    rm -f "$handed"
+    install -d "/etc/systemd/system/getty@${gate_tty}.service.d"
+    cat > "/etc/systemd/system/getty@${gate_tty}.service.d/autologin.conf" <<'AUTOLOGIN'
+[Service]
+# Written by mrr-weston for a gate run from a seatless console.  This VT is
+# only started on demand by the hand-off below, never at boot.
+ExecStart=
+ExecStart=-/sbin/agetty -a root --noclear %I linux
+AUTOLOGIN
+    systemctl daemon-reload
+    cat > /run/mrr-autostart.sh <<HANDOFF
+#!/bin/bash
+# written by mrr-weston; consumed by /etc/profile.d/mrr-autostart.sh
+MRR_WESTON_SEATED=1 /usr/local/bin/mrr-weston --gate $SECS >$handed 2>&1
+echo "MRR_HANDOFF_RC=\$?" >> $handed
+HANDOFF
+    chmod +x /run/mrr-autostart.sh
+    echo "seat hand-off: this session is not on a seat; running the gate on $gate_tty"
+    chvt "${gate_tty#tty}" 2>/dev/null || true
+    # restart, not start: an interrupted earlier attempt can leave the getty
+    # active with an agetty that predates the drop-in and sits at a login
+    # prompt forever.  "start" on an active unit is a no-op, so the profile
+    # hook would never run and the hand-off would time out with no output.
+    if ! systemctl restart "getty@${gate_tty}.service" 2>/dev/null; then
+        echo "error: could not start getty@${gate_tty}" >&2
+        exit 1
+    fi
+    # Wait for the child's completion marker, not for first output: the child
+    # writes its preflight immediately, and stopping the getty at that point
+    # would kill the gate run mid-flight (KillMode=control-group).
+    waited=0
+    while ! grep -q '^MRR_HANDOFF_RC=' "$handed" 2>/dev/null &&
+          [ "$waited" -lt $((SECS + 120)) ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    systemctl stop "getty@${gate_tty}.service" 2>/dev/null || true
+    # The autologin drop-in must not outlive the gate run: a root autologin
+    # on a spare VT is a bring-up instrument, not a permanent login policy.
+    rm -f "/etc/systemd/system/getty@${gate_tty}.service.d/autologin.conf"
+    rmdir "/etc/systemd/system/getty@${gate_tty}.service.d" 2>/dev/null || true
+    systemctl daemon-reload
+    if ! grep -q '^MRR_HANDOFF_RC=' "$handed" 2>/dev/null; then
+        echo 'error: the gate session produced no result' >&2
+        echo '--- sessions ---' >&2
+        loginctl list-sessions --no-legend >&2 || true
+        echo "--- getty@${gate_tty} journal (this boot) ---" >&2
+        journalctl -u "getty@${gate_tty}.service" -b --no-pager -o cat 2>/dev/null | tail -10 >&2
+        exit 1
+    fi
+    cat "$handed"
+    grep -q 'GATE PASSED' "$handed" && exit 0
+    exit 1
+fi
+
+# --- runtime environment ---------------------------------------------------
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "${XDG_RUNTIME_DIR:-/nonexistent}" ]; then
+    XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+        # A console login without a user manager leaves this directory absent.
+        mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null && chmod 0700 "$XDG_RUNTIME_DIR"
+    fi
+    export XDG_RUNTIME_DIR
+fi
+
+if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+    echo "error: cannot create XDG_RUNTIME_DIR ($XDG_RUNTIME_DIR)" >&2
+    exit 1
+fi
+
+mkdir -p "$LOG_DIR" 2>/dev/null
+if [ ! -w "$LOG_DIR" ]; then
+    echo "error: $LOG_DIR is not writable; run as root or add the user to the mrr-log group" >&2
+    exit 1
+fi
+mkdir -p "$STATE_DIR" 2>/dev/null
+
+stamp=$(date -u '+%Y%m%dT%H%M%SZ')
+LOG="$LOG_DIR/weston-$stamp.log"
+
+# --- preflight -------------------------------------------------------------
+echo "== preflight =="
+list_outputs
+echo
+
+# DRM card numbers are probe-order dependent.  The stable v12 kernel exposes
+# the connected DSI output on card1, while older simpledrm builds used card0.
+# Select the card that owns a connected connector instead of baking either
+# number into the recovery path.
+drm_card=
+for status in /sys/class/drm/card[0-9]-*/status; do
+    [ -e "$status" ] || continue
+    [ "$(cat "$status" 2>/dev/null)" = connected ] || continue
+    connector=$(basename "$(dirname "$status")")
+    candidate=${connector%%-*}
+    if [ -c "/dev/dri/$candidate" ]; then
+        drm_card=$candidate
+        break
+    fi
+done
+if [ -z "$drm_card" ]; then
+    for candidate_path in /dev/dri/card[0-9]*; do
+        [ -c "$candidate_path" ] || continue
+        drm_card=$(basename "$candidate_path")
+        break
+    done
+fi
+if [ -z "$drm_card" ]; then
+    echo 'error: no DRM KMS card is available; Weston has no KMS device' >&2
+    exit 1
+fi
+echo "DRM device: $drm_card"
+
+command -v weston >/dev/null 2>&1 || { echo 'error: weston is not installed' >&2; exit 1; }
+
+if [ -f "$INI" ]; then
+    echo "config: $INI"
+else
+    echo "config: none (Weston defaults)"
+fi
+
+# Count GPU faults before the run so the delta can be attributed to it.
+# grep -c prints 0 and exits 1 when nothing matches, hence the "|| true".
+count_faults() {
+    dmesg 2>/dev/null | grep -icE 'msm.*(fault|iommu)|adreno.*(fault|error)|a6xx.*fault' || true
+}
+if dmesg >/dev/null 2>&1; then
+    faults_before=$(count_faults)
+    faults_before=${faults_before:-0}
+else
+    faults_before=''
+fi
+echo "gpu faults before: ${faults_before:-unavailable (dmesg is restricted)}"
+
+active_vt=$(cat /sys/class/tty/tty0/active 2>/dev/null || true)
+
+# --- run -------------------------------------------------------------------
+extra=()
+[ -f "$INI" ] && extra+=("--config=$INI")
+
+echo
+if [ "$MODE" = gate ]; then
+    echo "== weston (gate run, ${SECS}s) =="
+    timeout -s TERM "$SECS" weston \
+        "${extra[@]}" \
+        --backend=drm-backend.so \
+        --drm-device="$drm_card" \
+        --log="$LOG" \
+        --idle-time=0
+    rc=$?
+else
+    echo '== weston (interactive) =='
+    weston "${extra[@]}" --drm-device="$drm_card" --log="$LOG" --idle-time=0
+    rc=$?
+fi
+
+# Release DRM master cleanly, then nudge the console back so a stopped
+# compositor does not leave the operator staring at a frozen last frame.
+sleep 1
+if [ -n "$active_vt" ]; then
+    chvt "${active_vt#tty}" 2>/dev/null || true
+fi
+
+# --- verdict ---------------------------------------------------------------
+echo
+echo "== result =="
+echo "log: $LOG"
+echo "weston exit: $rc"
+
+# The whole line is kept: matching the raw text means a log-format change
+# degrades to "unrecognised" instead of silently reading as "no renderer".
+gl_line=$(grep -m1 'GL renderer' "$LOG" 2>/dev/null || true)
+renderer=$(printf '%s\n' "$gl_line" | sed -n "s/.*GL renderer: *'\([^']*\)'.*/\1/p")
+[ -n "$gl_line" ] && echo "renderer line: $gl_line"
+
+connector=$(sed -n 's/.*Output \([^ ]*\) \(.*\)/\1 \2/p' "$LOG" 2>/dev/null | head -3)
+[ -n "$connector" ] && printf 'output: %s\n' "$connector"
+
+if [ -n "${faults_before:-}" ]; then
+    faults_after=$(count_faults)
+    faults_after=${faults_after:-0}
+    echo "gpu faults after: $faults_after (delta $((faults_after - faults_before)))"
+else
+    faults_after=''
+fi
+
+problems=0
+case "$gl_line" in
+    *FD650*|*Adreno*|*freedreno*)
+        : ;;
+    *)
+        echo "GATE: renderer is not freedreno hardware ($gl_line)"; problems=$((problems + 1)) ;;
+esac
+# timeout(1) returns 124 when the compositor was still alive at the deadline,
+# which is exactly what a timed gate run wants.
+if [ "$MODE" = gate ]; then
+    if [ "$rc" -ne 124 ]; then
+        echo "GATE: weston did not survive ${SECS}s (exit $rc)"; problems=$((problems + 1))
+    fi
+elif [ "$rc" -ne 0 ]; then
+    echo "GATE: weston exited with $rc"
+fi
+if [ -n "${faults_before:-}" ] && [ -n "${faults_after:-}" ] &&
+   [ "$faults_after" -gt "$faults_before" ]; then
+    echo "GATE: $((faults_after - faults_before)) new GPU fault(s)"; problems=$((problems + 1))
+fi
+
+if [ "$MODE" = gate ]; then
+    if [ "$problems" -eq 0 ]; then
+        {
+            echo "date=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo "renderer=${renderer:-$gl_line}"
+            echo "duration_s=$SECS"
+            echo "connector=$connector"
+            echo "kernel=$(uname -r)"
+            echo "log=$LOG"
+        } > "$GATE_STAMP"
+        echo
+        echo "GATE PASSED: $GATE_STAMP written"
+        echo 'Next: mrr-desktop-mode enable'
+    else
+        echo
+        echo 'GATE FAILED: the stamp was not written'
+        exit 1
+    fi
+fi

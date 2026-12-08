@@ -1,0 +1,14 @@
+[Unit]
+Description=MatePad built-in microphone routing
+After=mrr-audio-route.service alsa-restore.service
+Requires=mrr-audio-route.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mrr-microphone-route
+RemainAfterExit=yes
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

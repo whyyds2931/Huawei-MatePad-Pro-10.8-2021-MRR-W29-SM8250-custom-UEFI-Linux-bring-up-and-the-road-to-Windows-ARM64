@@ -1,0 +1,20 @@
+[Unit]
+Description=MRR-W29 speaker DAPM route (PRIMARY_TDM_RX_0 <- MultiMedia1)
+Documentation=file:///usr/share/doc/mrr/audio.md
+# The card is created by the radio/audio module closure: the SPDIF dummy codec
+# it loads is what lets snd-mrr-kona finish probing.  Ordering against
+# sound.target alone is not enough because that target is reached before the
+# out-of-tree codec modules are insmod'd.
+After=sound.target mrr-radio-audio.service
+Requires=mrr-radio-audio.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/mrr-audio-route
+Restart=on-failure
+RestartSec=2s
+TimeoutStartSec=90s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=MRR backlight write permissions for powerdevil
+After=systemd-backlight@backlight:mrr_rt8555_diag.service
+After=systemd-udev-settle.service
+ConditionPathExists=/sys/class/backlight
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/bin/sh -c "for i in $(seq 1 40); do [ -e /sys/class/backlight/mrr_rt8555_diag/brightness ] && exit 0; sleep 0.25; done; exit 0"
+ExecStart=/bin/sh -c "for f in /sys/class/backlight/*/brightness /sys/class/backlight/*/bl_power; do [ -e \"$f\" ] && /usr/bin/chmod 666 \"$f\"; done; /usr/bin/ls -l /sys/class/backlight/*/brightness"
+
+[Install]
+WantedBy=multi-user.target

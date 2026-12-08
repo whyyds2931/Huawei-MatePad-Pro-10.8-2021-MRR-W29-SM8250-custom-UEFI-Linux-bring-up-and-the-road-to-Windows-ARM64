@@ -1,0 +1,9 @@
+# MRR-W29 Konsole defaults; DefaultProfile ships in assets/konsole/.
+[Desktop Entry]
+DefaultProfile=LichDark.profile
+
+[General]
+ConfigVersion=1
+
+[UiSettings]
+ColorScheme=

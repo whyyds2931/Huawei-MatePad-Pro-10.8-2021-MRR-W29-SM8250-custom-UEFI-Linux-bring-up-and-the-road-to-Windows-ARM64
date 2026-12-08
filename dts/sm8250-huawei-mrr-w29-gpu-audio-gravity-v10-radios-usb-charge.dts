@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Stable-v2 USB/charging follow-up.
+ *
+ * The parent profile intentionally disabled the PM8150B charger and reduced
+ * USB to a diagnostic USB2 gadget.  This layer restores only the stock
+ * PM8150B Type-C/charger graph and the DWC3/QMP USB3 graph.  Audio, radios,
+ * sensors and their firmware declarations are inherited unchanged.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios.dts"
+
+/* PM8150B charging and fuel-gauge contract from common.dtsi. */
+&pm8150b_charger {
+	monitored-battery = <&battery>;
+	status = "okay";
+};
+
+&pm8150b_fg {
+	monitored-battery = <&battery>;
+	power-supplies = <&pm8150b_charger>;
+	status = "okay";
+};
+
+&pm8150b_vbus {
+	status = "okay";
+};
+
+/* Restore the PMIC Type-C port and its HS/SS/DP graph. */
+&pm8150b_typec {
+	status = "okay";
+};
+
+&usb_1 {
+	status = "okay";
+	/* The diagnostic profile selected UTMI as a substitute for a missing
+	 * SS clock.  With QMP enabled the normal PIPE clock must be used. */
+	/delete-property/ qcom,select-utmi-as-pipe-clk;
+};
+
+&usb_1_dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+	maximum-speed = "super-speed-plus-gen2x1";
+	phys = <&usb_1_hsphy>, <&usb_1_qmpphy QMP_USB43DP_USB3_PHY>;
+	phy-names = "usb2-phy", "usb3-phy";
+};
+
+&usb_1_dwc3_hs_out {
+	remote-endpoint = <&pm8150b_hs_in>;
+};
+
+&pm8150b_hs_in {
+	remote-endpoint = <&usb_1_dwc3_hs_out>;
+};
+
+&usb_1_dwc3_ss_out {
+	remote-endpoint = <&usb_1_qmpphy_usb_ss_in>;
+};
+
+&usb_1_hsphy {
+	status = "okay";
+};
+
+&usb_1_qmpphy {
+	status = "okay";
+	orientation-switch;
+};
+
+&usb_1_qmpphy_usb_ss_in {
+	remote-endpoint = <&usb_1_dwc3_ss_out>;
+};
+
+&usb_1_qmpphy_dp_in {
+	remote-endpoint = <&mdss_dp_out>;
+};
+
+&usb_1_qmpphy_out {
+	remote-endpoint = <&pm8150b_typec_mux_in>;
+};

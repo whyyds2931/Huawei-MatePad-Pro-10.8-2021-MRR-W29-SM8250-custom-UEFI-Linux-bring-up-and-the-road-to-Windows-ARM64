@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* v58: capture-only resource-ordering fix for the MRR-W29 VA board. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-capture-v57.dts"
+
+/*
+ * The SM8250 LPI pinctrl driver treats these clocks as runtime-PM clocks.
+ * On this board q6afecc is created by the ADSP APR service, while the
+ * SoundWire macros request the LPI pinctrl provider during the same probe
+ * chain.  Keeping the clock phandles here creates a provider cycle and leaves
+ * rx-swr-active-state/tx-swr-active-state deferred.  The boot firmware has
+ * already enabled the LPASS LPI register block, so the pinctrl provider can
+ * safely operate without taking an additional Linux clock vote.
+ */
+&lpass_tlmm {
+	/delete-property/ clocks;
+	/delete-property/ clock-names;
+	status = "okay";
+};
+
+/* Match Huawei's MRR-W29 analog microphone graph while keeping the test
+ * capture-only.  The ADC/SoundWire routes from v57 remain unchanged. */
+&sound {
+	/delete-property/ audio-routing;
+	audio-routing =
+		"AMIC1", "MIC BIAS1",
+		"MIC BIAS1", "Analog Mic1",
+		"AMIC2", "MIC BIAS2",
+		"MIC BIAS2", "Analog Mic2",
+		"AMIC3", "MIC BIAS1",
+		"MIC BIAS1", "Analog Mic3",
+		"AMIC4", "MIC BIAS3",
+		"MIC BIAS3", "Analog Mic4",
+		"AMIC5", "MIC BIAS3",
+		"MIC BIAS3", "Analog Mic5",
+		"ADC1", "AMIC1",
+		"ADC2", "AMIC2",
+		"ADC3", "AMIC3",
+		"ADC4", "AMIC4",
+		"TX SWR_ADC0", "ADC1_OUTPUT",
+		"TX SWR_ADC1", "ADC2_OUTPUT",
+		"TX SWR_ADC2", "ADC3_OUTPUT",
+		"TX SWR_ADC3", "ADC4_OUTPUT";
+};

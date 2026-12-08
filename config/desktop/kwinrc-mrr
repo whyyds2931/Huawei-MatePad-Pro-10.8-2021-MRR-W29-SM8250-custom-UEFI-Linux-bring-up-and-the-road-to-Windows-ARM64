@@ -1,0 +1,64 @@
+# MRR-W29 KWin defaults (installed to ~mrr/.config/kwinrc).
+#
+# Captured from the tuned device on 2026-11-27 after the LichArch theming and
+# the hand-feel work:
+#   * InputMethod: plasma-keyboard is what KWin launches for Wayland text
+#     fields; without it no on-screen keyboard ever appears (verified 11-20).
+#   * [Effect-blur] BlurStrength=6 -- 9 was measured as too heavy at
+#     1600x2560@2x.
+#   * [org.kde.kdecoration2] Darkly decorations; widgetStyle is independently Breeze.
+#   * [Xwayland] Scale=2 for the internal panel.
+# Per-activity [Tiling] blocks are deliberately not shipped: they are kronhkite
+# runtime state keyed by activity UUID and carry no meaning in a fresh image.
+[Desktops]
+Id_1=891289d3-bc31-4ee7-a7bd-f8dc0e7bbdc7
+Id_2=d8a6418d-e90c-4bb6-81ab-9713507c1863
+Id_3=c731d194-7a80-4d78-a56d-01c6da9c4f13
+Id_4=686f7bd3-a742-4845-9b55-1baa56468cd7
+Id_5=302a9767-761d-408e-be39-52b5f332e080
+Id_6=d8d27386-9080-4e86-a68f-bb9c8cb10767
+Name_2=Desktop 3
+Name_3=Desktop 6
+Name_5=Desktop 2
+Name_6=Desktop 5
+Number=6
+Rows=2
+
+[Effect-blur]
+BlurStrength=6
+NoiseStrength=0
+Saturation=217
+
+[Effect-slide]
+Duration=10
+
+[NightColor]
+Active=true
+
+[Plugins]
+blurEnabled=true
+krohnkiteEnabled=true
+kwin_gesturesEnabled=true
+kzonesEnabled=false
+minimizeallEnabled=true
+rememberwindowpositionsEnabled=true
+synchronizeskipswitcherEnabled=true
+videowallEnabled=true
+virtualdesktopsonlyonprimaryEnabled=true
+zoomEnabled=false
+
+[Script-krohnkite]
+adjustLayoutLive=false
+
+[Wayland]
+InputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop
+
+[Xwayland]
+Scale=2
+XwaylandEisNoPromptApps=touchegg,python
+
+[org.kde.kdecoration2]
+BorderSize=Normal
+ButtonsOnLeft=MS_FBE
+library=org.kde.darkly
+theme=Darkly

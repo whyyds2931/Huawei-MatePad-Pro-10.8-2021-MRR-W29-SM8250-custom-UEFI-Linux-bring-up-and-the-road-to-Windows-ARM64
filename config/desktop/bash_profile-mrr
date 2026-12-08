@@ -1,0 +1,9 @@
+# Login shell for the tty1 autologin user.
+#
+# The tablet has no display manager on purpose: SDDM 0.21 can start a second
+# greeter on a VT that already hosts the autologin session (see
+# docs/sddm-vt-conflict-fix-20261126.md).  mrr-start-plasma is inert unless it
+# runs on tty1 as uid 1001, so SSH and serial logins keep a normal shell.
+if [ -x /usr/local/bin/mrr-start-plasma ]; then
+    . /usr/local/bin/mrr-start-plasma
+fi

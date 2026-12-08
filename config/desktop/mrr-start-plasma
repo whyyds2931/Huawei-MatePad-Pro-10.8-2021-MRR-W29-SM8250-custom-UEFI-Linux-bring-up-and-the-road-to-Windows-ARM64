@@ -1,0 +1,57 @@
+#!/bin/sh
+# Start the Plasma Wayland session on tty1 without a display manager.
+#
+# Why this exists: SDDM 0.21's SeatManager::logindSeatAdded() calls
+# createSeat() for every logind "CanGraphical" rising edge with no duplicate
+# guard, and Seat's constructor immediately createDisplay()s.  A second
+# greeter is then started on the VT our autologin session already owns;
+# logind demotes the live session and KWin reports
+# "Atomic commit failed: EACCESS" while applications lose their outputs.
+# On 2026-11-13 that was an observed freeze (boot 3f61ff72, 09:34:42).
+#
+# This tablet always autologins, so the greeter has no job here.  Running the
+# session from the tty1 login shell removes the second owner entirely: the
+# PAM session from agetty is on seat0, which is what libseat/KWin need, and
+# nothing else can create a competing session on that VT.
+#
+# Escape hatches:
+#   * /run/mrr-desktop-hold  - stop at a shell instead of starting Plasma
+#   * MRR_PLASMA_STARTED=1   - already handled (set before exec)
+
+# Only for the interactive autologin user, never for root or a nested shell.
+[ "$(id -u)" = 1001 ] || exit 0
+[ -z "${MRR_PLASMA_STARTED:-}" ] || exit 0
+[ -e /run/mrr-desktop-hold ] && exit 0
+
+# tty1 only: SSH and the serial console must stay plain shells.
+[ "$(tty 2>/dev/null)" = /dev/tty1 ] || exit 0
+
+# Keep mrr-desktop-mode's meaning: a multi-user default boots to a console.
+# getty@tty1 is pulled in by multi-user.target as well, so without this check
+# "disable" would no longer prevent a graphical session.
+[ "$(systemctl get-default 2>/dev/null)" = graphical.target ] || exit 0
+
+# A compositor left behind by an earlier session on this VT still holds DRM
+# master, and the new session would come up with "no outputs".  kwin_wayland
+# is restarted by kwin_wayland_wrapper when it exits, so the wrapper has to go
+# first.  Both are matched on the full command line because the kernel's comm
+# is truncated to 15 characters ("kwin_wayland_wr").
+uid=$(id -u)
+if pgrep -u "$uid" -f 'kwin_wayland_wrapper' >/dev/null 2>&1; then
+    pkill -u "$uid" -f 'kwin_wayland_wrapper' 2>/dev/null
+    pkill -u "$uid" -f 'kwin_wayland --wayland' 2>/dev/null
+    n=0
+    while [ "$n" -lt 20 ] && pgrep -u "$uid" -f 'kwin_wayland' >/dev/null 2>&1; do
+        sleep 0.5
+        n=$((n + 1))
+    done
+fi
+
+export MRR_PLASMA_STARTED=1
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=KDE
+export XDG_CURRENT_DESKTOP=KDE
+
+# plasma-dbus-run-session-if-needed is the same wrapper SDDM uses, so the
+# session bus and environment match what the desktop expects.
+exec /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland

@@ -1,0 +1,30 @@
+From: MatePad Linux bring-up <noreply@example.invalid>
+Subject: [PATCH] freedreno: pad a6xx KMSRO allocations to GMEM height
+
+fdl6_layout pads the last level to the device GMEM height because GMEM
+transfers can over-fetch at 16x4 granularity. The KMSRO allocation path
+bypasses that allocation sizing and passes only the visible height to the
+display driver. Pad the allocation template too, leaving the visible resource
+unchanged.
+
+On MRR-W29 a 1000x750 window has 4032-byte pitch. Its original 3026944-byte
+page-aligned allocation ends before the CCU write at offset 0x2e3e80.
+Padding the height to 752 yields 3035136 bytes.
+
+diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
+index 4a1dc73..b4d8d6a 100644
+--- a/src/gallium/drivers/freedreno/freedreno_resource.c
++++ b/src/gallium/drivers/freedreno/freedreno_resource.c
+@@ -1454,6 +1454,12 @@ fd_resource_create_with_modifiers(struct pipe_screen *pscreen,
+ 
+       /* note: alignment is wrong for a6xx */
+       scanout_templat.width0 = align(tmpl->width0, screen->info->gmem_align_w);
++      /* Match fdl6_layout's padding for the last linear level. GMEM
++       * transfers can write complete 16x4 blocks at the bottom edge.
++       */
++      if (is_a6xx(screen))
++         scanout_templat.height0 = align(tmpl->height0,
++                                         screen->info->gmem_align_h);
+ 
+       scanout =
+          renderonly_scanout_for_resource(&scanout_templat, screen->ro, &handle);

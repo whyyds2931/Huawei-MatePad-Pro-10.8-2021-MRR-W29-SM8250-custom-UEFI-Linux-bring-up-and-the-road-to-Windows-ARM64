@@ -1,0 +1,1 @@
+tar -tzf /mnt/h/matepad-linux/out/radio-audio/alpine-radio-desktop.tar.gz | grep -E 'NetworkManager|blueman|bluetoothd|pulse|polkit|nmcli|wpa_supplicant' | head -80

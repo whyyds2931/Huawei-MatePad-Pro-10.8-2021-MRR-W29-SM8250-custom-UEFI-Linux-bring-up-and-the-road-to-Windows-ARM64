@@ -1,0 +1,15 @@
+diff --git a/drivers/soc/qcom/smp2p.c b/drivers/soc/qcom/smp2p.c
+--- a/drivers/soc/qcom/smp2p.c
++++ b/drivers/soc/qcom/smp2p.c
+@@ -194,5 +194,11 @@ static bool qcom_smp2p_check_ssr(struct qcom_smp2p *smp2p)
+ 	restart_done = in->flags & BIT(SMP2P_FLAGS_RESTART_DONE_BIT);
+ 	restart = restart_done != smp2p->ssr_ack;
++	/* Keep edge history for ordinary notifications. Only a remote restart
++	 * invalidates it; clearing it unconditionally replays asserted IRQ bits.
++	 */
++	if (!restart)
++		return false;
++
+ 	list_for_each_entry(entry, &smp2p->inbound, node) {
+ 		if (!entry->value)
+ 			continue;

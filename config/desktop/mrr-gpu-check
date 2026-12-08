@@ -1,0 +1,199 @@
+#!/bin/bash
+# mrr-gpu-check - preflight for the Phase 4 gate (GPU + Wayland).
+#
+# The roadmap requires proof of four things before a compositor run counts:
+#   1. Freedreno / FD650 is the renderer (no llvmpipe or other software path);
+#   2. a render node exists and is driven by the Adreno driver (DRIVER=adreno,
+#      the upstream rename of msm as of 7.2);
+#   3. the KMS side is visible (simpledrm over the UEFI framebuffer);
+#   4. the kernel log has no GPU fault at the time of the run.
+#
+# None of this needs the display, so the check is safe to run over SSH or the
+# serial console while the framebuffer console stays usable.
+#
+# Exit status: 0 all checks passed, 1 at least one failed, 2 inconclusive.
+
+set -u
+
+DRY=0
+[ "${1:-}" = "--dry-run" ] && DRY=1
+
+PASS=0
+FAIL=0
+WARN=0
+
+ok()   { PASS=$((PASS + 1)); printf 'PASS\t%s\t%s\n' "$1" "$2"; }
+bad()  { FAIL=$((FAIL + 1)); printf 'FAIL\t%s\t%s\n' "$1" "$2"; }
+warn() { WARN=$((WARN + 1)); printf 'WARN\t%s\t%s\n' "$1" "$2"; }
+
+say() { printf '\n== %s ==\n' "$1"; }
+
+# --- 1. DRM devices --------------------------------------------------------
+say 'DRM devices'
+if [ -d /dev/dri ]; then
+    for node in /dev/dri/*; do
+        [ -e "$node" ] || continue
+        base=$(basename "$node")
+        uevent=$(cat "/sys/class/drm/$base/device/uevent" 2>/dev/null)
+        driver=$(printf '%s\n' "$uevent" | sed -n 's/^DRIVER=//p' | head -1)
+        printf '    %-12s driver=%s\n' "$base" "${driver:-unknown}"
+    done
+else
+    bad 'drm-devices' '/dev/dri is missing'
+fi
+
+render_nodes=$(ls -1 /dev/dri/renderD* 2>/dev/null || true)
+if [ -n "$render_nodes" ]; then
+    ok 'render-node' "$(echo "$render_nodes" | tr '\n' ' ')"
+else
+    bad 'render-node' 'no /dev/dri/renderD*; msm render node is absent'
+fi
+
+render_driver=''
+for node in $render_nodes; do
+    d=$(sed -n 's/^DRIVER=//p' "/sys/class/drm/$(basename "$node")/device/uevent" 2>/dev/null | head -1)
+    [ -n "$d" ] && render_driver=$d
+done
+# The DRM driver was renamed upstream: 7.2.0 reports DRIVER=adreno for the
+# same 3d00000.gpu platform device that older trees exposed as msm.  Accept
+# both, but keep rejecting anything that is not the Adreno/MSM driver at all.
+case "$render_driver" in
+    msm)
+        ok 'render-driver' 'msm' ;;
+    adreno)
+        ok 'render-driver' 'adreno (msm driver renamed upstream)' ;;
+    '')
+        bad 'render-driver' 'cannot read DRIVER from sysfs' ;;
+    *)
+        bad 'render-driver' "expected msm or adreno, got '$render_driver'" ;;
+esac
+
+# --- 2. KMS side -----------------------------------------------------------
+say 'KMS connectors'
+found_connected=0
+for status in /sys/class/drm/card*/status; do
+    [ -e "$status" ] || continue
+    card=$(basename "$(dirname "$status")")
+    state=$(cat "$status" 2>/dev/null)
+    printf '    %-16s %s\n' "$card" "$state"
+    [ "$state" = connected ] && found_connected=1
+done
+if [ "$found_connected" = 1 ]; then
+    ok 'kms-connected' 'at least one connected connector'
+else
+    bad 'kms-connected' 'no connected connector; nothing can be scanned out'
+fi
+
+if [ -d /sys/bus/platform/drivers/simple-framebuffer ]; then
+    ok 'simple-framebuffer' 'bound (UEFI framebuffer is the scanout source)'
+else
+    warn 'simple-framebuffer' 'driver directory not present; check dmesg'
+fi
+
+# --- 3. kernel GPU faults --------------------------------------------------
+say 'kernel log'
+faults=$(dmesg 2>/dev/null | grep -icE 'msm.*(fault|iommu|gpu.*error)|adreno.*(fault|error)|\*ERROR\*.*(msm|a6xx|gpu)' || true)
+faults=${faults:-0}
+if [ "$faults" -eq 0 ]; then
+    ok 'gpu-faults' 'none in the current dmesg buffer'
+else
+    bad 'gpu-faults' "$faults matching line(s); the buffer may predate this boot"
+fi
+
+# --- 4. renderer identity --------------------------------------------------
+# The authoritative source is the compositor's own EGL init line, because it
+# reports the renderer that will actually be used for scanout compositing.
+say 'renderer'
+renderer=''
+gl_line=''
+if command -v weston >/dev/null 2>&1; then
+    tmp=$(mktemp -d)
+    rt="$tmp/run"
+    mkdir -p "$rt"
+    chmod 0700 "$rt"
+    if [ "$DRY" = 0 ]; then
+        XDG_RUNTIME_DIR="$rt" timeout -s TERM 25 weston \
+            --backend=headless-backend.so \
+            --width=640 --height=480 \
+            --socket=mrr-probe-$$ \
+            --log="$tmp/weston.log" \
+            --idle-time=0 >/dev/null 2>&1 || true
+    fi
+    # One authoritative line, matched against the raw text.  Parsing it into a
+    # bare string first and then pattern-matching that string meant a change in
+    # the log format would downgrade a PASS to "unrecognised".
+    gl_line=$(grep -m1 'GL renderer' "$tmp/weston.log" 2>/dev/null || true)
+    renderer=$(printf '%s\n' "$gl_line" | sed -n "s/.*GL renderer: *'\([^']*\)'.*/\1/p")
+    [ -n "$renderer" ] || renderer=$gl_line
+    rm -rf "$tmp"
+else
+    warn 'renderer' 'weston is not installed; cannot query EGL from a compositor'
+fi
+
+if [ -n "$gl_line" ]; then
+    printf '    %s\n' "$gl_line"
+fi
+
+case "$gl_line" in
+    *llvmpipe*|*softpipe*|*swrast*|*Software*)
+        bad 'renderer-hw' "software renderer in use: $renderer" ;;
+    *FD650*|*Adreno*|*freedreno*)
+        ok 'renderer-hw' "$renderer" ;;
+    '')
+        warn 'renderer-hw' 'no GL renderer line in the compositor log' ;;
+    *)
+        warn 'renderer-hw' "unrecognised renderer line: $gl_line" ;;
+esac
+
+# A second, independent view.  eglinfo talks to EGL directly instead of going
+# through a compositor, so the two probes failing differently is itself
+# information about where the software fallback is introduced.
+#
+# This board always exposes two DRM devices: simpledrm (UEFI framebuffer, the
+# only scanout source, no GPU behind it) and the Adreno render node.  eglinfo
+# therefore lists one hardware device and one swrast device, and "swrast
+# appears somewhere" was never a usable failure criterion here -- what matters
+# is that a hardware renderer is present at all.  Whether the compositor picks
+# it is what the weston GL-renderer probe above already answers.
+if command -v eglinfo >/dev/null 2>&1; then
+    eg=$(EGL_PLATFORM=surfaceless timeout 25 eglinfo 2>/dev/null || true)
+    eg_hw=$(printf '%s\n' "$eg" | grep -cE 'FD650|Adreno|freedreno' || true)
+    eg_sw=$(printf '%s\n' "$eg" | grep -cE 'llvmpipe|softpipe|swrast' || true)
+    # One line per EGL device, so the evidence shows which node each renderer
+    # belongs to instead of a bare count.
+    printf '%s\n' "$eg" |
+        awk '/^Device #[0-9]+:/{dev=$0} /renderer: /{if (dev != "") printf "    %-12s %s\n", dev, substr($0, 1, 72)}' |
+        head -4
+    if [ "${eg_hw:-0}" -gt 0 ]; then
+        if [ "${eg_sw:-0}" -gt 0 ]; then
+            ok 'eglinfo-hw' "freedreno present ($eg_hw line(s)); software entries belong to the simpledrm device"
+        else
+            ok 'eglinfo-hw' 'freedreno reported, no software renderer string'
+        fi
+    elif [ "${eg_sw:-0}" -gt 0 ]; then
+        bad 'eglinfo-hw' 'only llvmpipe/softpipe visible to EGL; no hardware device'
+    else
+        warn 'eglinfo-hw' 'eglinfo produced no recognisable renderer line'
+    fi
+fi
+
+# --- 5. Mesa build sanity --------------------------------------------------
+say 'mesa'
+if command -v pacman >/dev/null 2>&1; then
+    pacman -Q mesa 2>/dev/null | sed 's/^/    /' || warn 'mesa' 'package not found'
+fi
+for lib in /usr/lib/libvulkan_freedreno.so /usr/lib/dri/kgsl_dri.so /usr/lib/dri/msm_dri.so; do
+    [ -e "$lib" ] && printf '    present: %s\n' "$lib"
+done
+
+# --- verdict ---------------------------------------------------------------
+printf '\n'
+if [ "$FAIL" -gt 0 ]; then
+    printf 'RESULT: FAIL (%d failed, %d warnings)\n' "$FAIL" "$WARN"
+    exit 1
+elif [ "$WARN" -gt 0 ]; then
+    printf 'RESULT: INCONCLUSIVE (%d warnings)\n' "$WARN"
+    exit 2
+fi
+printf 'RESULT: PASS\n'
+exit 0

@@ -1,0 +1,262 @@
+diff --git a/drivers/iio/adc/qcom-spmi-adc5.c b/drivers/iio/adc/qcom-spmi-adc5.c
+index 83ecd3adf..404d0a8a8 100644
+--- a/drivers/iio/adc/qcom-spmi-adc5.c
++++ b/drivers/iio/adc/qcom-spmi-adc5.c
+@@ -517,6 +517,8 @@ struct adc5_channels {
+ 		  _pre, _scale)						\
+ 
+ static const struct adc5_channels adc5_chans_pmic[ADC5_MAX_CHANNEL] = {
++	[ADC5_BAT_THERM_30K_PU] = ADC5_CHAN_TEMP("mrr_batt_therm_30k", 0,
++                                        SCALE_HW_CALIB_MRR_BATT_THERM_30K)
+ 	[ADC5_REF_GND]		= ADC5_CHAN_VOLT("ref_gnd", 0,
+ 					SCALE_HW_CALIB_DEFAULT)
+ 	[ADC5_1P25VREF]		= ADC5_CHAN_VOLT("vref_1p25", 0,
+@@ -663,6 +665,15 @@ static int adc5_get_fw_channel_data(struct adc5_chip *adc,
+ 		return -EINVAL;
+ 	}
+ 
++
++	/* This added battery curve is board-specific, not a generic 30K NTC.
++	 * Require the exact vendor LUT selection and board compatibility. */
++	if (chan == ADC5_BAT_THERM_30K_PU && adc->data->info == &adc5_info) {
++		if (!fwnode_property_read_bool(fwnode, "huawei,mrr-w29-battery-thermistor") ||
++		    fwnode_property_read_u32(fwnode, "qcom,lut-index", &value) || value != 1)
++			return -EINVAL;
++	}
++
+ 	/* the channel has DT description */
+ 	prop->channel = chan;
+ 	prop->sid = sid;
+diff --git a/drivers/iio/adc/qcom-vadc-common.c b/drivers/iio/adc/qcom-vadc-common.c
+index b03cf584b..75dc861b2 100644
+--- a/drivers/iio/adc/qcom-vadc-common.c
++++ b/drivers/iio/adc/qcom-vadc-common.c
+@@ -289,6 +289,81 @@ static const struct vadc_map_pt adcmap7_100k[] = {
+ 	{ 2420, 130048 }
+ };
+ 
++/* Huawei MRR-W29 source: battery 30K pull-up, qcom,lut-index=1.
++ * Table units are mV and deci-C; IIO output below is milli-C. */
++static const struct vadc_map_pt adcmap_mrr_batt_therm_30k[] = {
++	{ 1626, -400 },
++	{ 1600, -380 },
++	{ 1573, -360 },
++	{ 1545, -340 },
++	{ 1514, -320 },
++	{ 1483, -300 },
++	{ 1449, -280 },
++	{ 1414, -260 },
++	{ 1378, -240 },
++	{ 1341, -220 },
++	{ 1302, -200 },
++	{ 1263, -180 },
++	{ 1223, -160 },
++	{ 1182, -140 },
++	{ 1141, -120 },
++	{ 1099, -100 },
++	{ 1057, -80 },
++	{ 1015, -60 },
++	{ 974, -40 },
++	{ 933, -20 },
++	{ 892, 0 },
++	{ 852, 20 },
++	{ 813, 40 },
++	{ 775, 60 },
++	{ 737, 80 },
++	{ 701, 100 },
++	{ 666, 120 },
++	{ 632, 140 },
++	{ 600, 160 },
++	{ 568, 180 },
++	{ 538, 200 },
++	{ 510, 220 },
++	{ 482, 240 },
++	{ 456, 260 },
++	{ 431, 280 },
++	{ 407, 300 },
++	{ 384, 320 },
++	{ 363, 340 },
++	{ 343, 360 },
++	{ 323, 380 },
++	{ 305, 400 },
++	{ 288, 420 },
++	{ 272, 440 },
++	{ 256, 460 },
++	{ 242, 480 },
++	{ 228, 500 },
++	{ 216, 520 },
++	{ 203, 540 },
++	{ 192, 560 },
++	{ 181, 580 },
++	{ 171, 600 },
++	{ 162, 620 },
++	{ 153, 640 },
++	{ 145, 660 },
++	{ 137, 680 },
++	{ 130, 700 },
++	{ 123, 720 },
++	{ 116, 740 },
++	{ 110, 760 },
++	{ 104, 780 },
++	{ 99, 800 },
++	{ 94, 820 },
++	{ 89, 840 },
++	{ 84, 860 },
++	{ 80, 880 },
++	{ 76, 900 },
++	{ 72, 920 },
++	{ 69, 940 },
++	{ 65, 960 },
++	{ 62, 980 },
++};
++
+ static const struct u32_fract adc5_prescale_ratios[] = {
+ 	{ .numerator =  1, .denominator =  1 },
+ 	{ .numerator =  1, .denominator =  3 },
+@@ -330,7 +405,13 @@ static int qcom_vadc7_scale_hw_calib_die_temp(
+ 				const struct adc5_data *data,
+ 				u16 adc_code, int *result_mdec);
+ 
++static int qcom_vadc_scale_mrr_batt_therm(
++                                const struct u32_fract *prescale,
++                                const struct adc5_data *data,
++                                u16 adc_code, int *result_mdec);
++
+ static const struct qcom_adc5_scale_type scale_adc5_fn[] = {
++	[SCALE_HW_CALIB_MRR_BATT_THERM_30K] = {qcom_vadc_scale_mrr_batt_therm},
+ 	[SCALE_HW_CALIB_DEFAULT] = {qcom_vadc_scale_hw_calib_volt},
+ 	[SCALE_HW_CALIB_THERM_100K_PULLUP] = {qcom_vadc_scale_hw_calib_therm},
+ 	[SCALE_HW_CALIB_XOTHERM] = {qcom_vadc_scale_hw_calib_therm},
+@@ -530,6 +611,27 @@ static int qcom_vadc_scale_code_voltage_factor(u16 adc_code,
+ 	return (int) voltage;
+ }
+ 
++static int qcom_vadc_scale_mrr_batt_therm(
++                                const struct u32_fract *prescale,
++                                const struct adc5_data *data,
++                                u16 adc_code, int *result_mdec)
++{
++    int voltage, deci_c, ret;
++
++    if (adc_code > VADC5_MAX_CODE)
++        return -ERANGE;
++    voltage = qcom_vadc_scale_code_voltage_factor(adc_code, prescale, data, 1000);
++    /* Do not turn an open/short thermistor into a plausible endpoint temp. */
++    if (voltage > adcmap_mrr_batt_therm_30k[0].x ||
++        voltage < adcmap_mrr_batt_therm_30k[ARRAY_SIZE(adcmap_mrr_batt_therm_30k) - 1].x)
++        return -ERANGE;
++    ret = qcom_vadc_map_voltage_temp(adcmap_mrr_batt_therm_30k,
++            ARRAY_SIZE(adcmap_mrr_batt_therm_30k), voltage, &deci_c);
++    if (!ret)
++        *result_mdec = deci_c * 100;
++    return ret;
++}
++
+ static int qcom_vadc7_scale_hw_calib_therm(
+ 				const struct u32_fract *prescale,
+ 				const struct adc5_data *data,
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index 46ecc1e2e..f3e68dd82 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -1207,6 +1207,7 @@ config MACSMC_POWER
+ config BATTERY_QCOM_FG
+ 	tristate "Qualcomm PMIC fuel gauge driver"
+ 	depends on MFD_SPMI_PMIC
++	depends on IIO || IIO=n
+ 	help
+ 	  Say Y here to enable the Qualcomm PMIC Fuel Gauge driver. This
+ 	  adds support for battery fuel gauging and state of charge of
+diff --git a/drivers/power/supply/qcom_fg.c b/drivers/power/supply/qcom_fg.c
+index 73278ca5a..a41a56d7e 100644
+--- a/drivers/power/supply/qcom_fg.c
++++ b/drivers/power/supply/qcom_fg.c
+@@ -3,6 +3,8 @@
+ 
+ #include <linux/device.h>
+ #include <linux/interrupt.h>
++#include <linux/iio/consumer.h>
++#include <linux/property.h>
+ #include <linux/kernel.h>
+ #include <linux/math64.h>
+ #include <linux/module.h>
+@@ -85,6 +87,7 @@ struct qcom_fg_chip {
+ 	struct device *dev;
+ 	unsigned int base;
+ 	struct regmap *regmap;
++	struct iio_channel *batt_therm;
+ 	const struct qcom_fg_ops *ops;
+ 	struct notifier_block nb;
+ 
+@@ -808,18 +811,16 @@ static int qcom_fg_gen3_get_temp_threshold(struct qcom_fg_chip *chip,
+  */
+ static int qcom_fg_gen4_get_temperature(struct qcom_fg_chip *chip, int *val)
+ {
+-	int temp;
+-	u8 readval[2];
+-	int ret;
+-
+-	ret = qcom_fg_read(chip, readval, ADC_RR_BATT_TEMP_LSB, 2);
+-	if (ret) {
+-		dev_err(chip->dev, "Failed to read temperature: %d", ret);
++	int milli_c, ret;
++
++	/* MRR-W29 uses the PM8150B ADC5 battery thermistor. The old RRADC
++	 * integer-times-ten conversion is not valid for this board. */
++	if (!chip->batt_therm)
++		return -ENODATA;
++	ret = iio_read_channel_processed(chip->batt_therm, &milli_c);
++	if (ret < 0)
+ 		return ret;
+-	}
+-
+-	temp = readval[1] << 8 | readval[0];
+-	*val = temp * 10;
++	*val = milli_c / 100; /* IIO milli-C -> power_supply deci-C */
+ 	return 0;
+ }
+ 
+@@ -854,7 +855,7 @@ static const struct qcom_fg_ops ops_fg_gen4 = {
+ 	.get_temperature = qcom_fg_gen4_get_temperature,
+ 	.get_current = qcom_fg_gen3_get_current,
+ 	.get_voltage = qcom_fg_gen3_get_voltage,
+-	.get_temp_threshold = qcom_fg_gen3_get_temp_threshold,
++	/* Gen3 threshold registers do not describe Gen4. */
+ 	.memif_base = 0x300,
+ };
+ 
+@@ -951,6 +952,8 @@ static int qcom_fg_get_property(struct power_supply *psy,
+ 	case POWER_SUPPLY_PROP_TEMP_MAX:
+ 	case POWER_SUPPLY_PROP_TEMP_ALERT_MIN:
+ 	case POWER_SUPPLY_PROP_TEMP_ALERT_MAX:
++		if (!chip->ops->get_temp_threshold)
++			return -ENODATA;
+ 		ret = chip->ops->get_temp_threshold(chip, psp, &val->intval);
+ 		break;
+ 	default:
+@@ -1156,6 +1159,13 @@ static int qcom_fg_probe(struct platform_device *pdev)
+ 
+ 	chip->dev = &pdev->dev;
+ 	chip->ops = of_device_get_match_data(&pdev->dev);
++	if (chip->ops == &ops_fg_gen4 &&
++	    device_property_match_string(chip->dev, "io-channel-names", "batt_therm") >= 0) {
++		chip->batt_therm = devm_iio_channel_get(chip->dev, "batt_therm");
++		if (IS_ERR(chip->batt_therm))
++			return dev_err_probe(chip->dev, PTR_ERR(chip->batt_therm),
++					     "Battery thermistor ADC unavailable\n");
++	}
+ 
+ 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
+ 	if (!chip->regmap) {
+diff --git a/include/linux/iio/adc/qcom-vadc-common.h b/include/linux/iio/adc/qcom-vadc-common.h
+index 3bf4c4972..e5b0becf1 100644
+--- a/include/linux/iio/adc/qcom-vadc-common.h
++++ b/include/linux/iio/adc/qcom-vadc-common.h
+@@ -120,6 +120,7 @@ enum vadc_scale_fn_type {
+ 	SCALE_HW_CALIB_PMIC_THERM_PM7,
+ 	SCALE_HW_CALIB_PM5_CHG_TEMP,
+ 	SCALE_HW_CALIB_PM5_SMB_TEMP,
++	SCALE_HW_CALIB_MRR_BATT_THERM_30K,
+ 	/* private: */
+ 	SCALE_HW_CALIB_INVALID,
+ };

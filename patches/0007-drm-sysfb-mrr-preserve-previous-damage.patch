@@ -1,0 +1,94 @@
+From: MatePad Linux bring-up <noreply@example.invalid>
+Subject: [PATCH] drm/sysfb: retain previous damage for MRR-W29 simpledrm
+
+The MRR-W29 display uses the firmware simple-framebuffer. Some accelerated
+Xorg updates expose only the new window rectangle. Replay the previous
+rectangle from the shadow framebuffer on this board so the old window area
+is cleared without forcing a full-frame update.
+
+diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_helper.h b/drivers/gpu/drm/sysfb/drm_sysfb_helper.h
+index 547f2327a..62abf895c 100644
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_helper.h
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_helper.h
+@@ -80,6 +80,10 @@ struct drm_sysfb_device {
+ 
+ 	/* hardware-framebuffer kernel address */
+ 	struct iosys_map fb_addr;
++
++	/* MRR-W29 simpledrm damage history; zeroed for other sysfb users. */
++	struct drm_rect mrr_last_damage;
++	bool mrr_last_damage_valid;
+ };
+ 
+ static inline struct drm_sysfb_device *to_drm_sysfb_device(struct drm_device *dev)
+diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+index d2de29caf..36500df8a 100644
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ 
+ #include <linux/export.h>
++#include <linux/of.h>
+ #include <linux/slab.h>
+ 
+ #include <drm/drm_atomic.h>
+@@ -342,6 +343,9 @@ void drm_sysfb_plane_helper_atomic_update(struct drm_plane *plane, struct drm_at
+ 	drm_sysfb_blit_func blit_to_crtc = sysfb_plane_state->blit_to_crtc;
+ 	struct drm_atomic_helper_damage_iter iter;
+ 	struct drm_rect damage;
++	struct drm_rect current_damage = { .x1 = INT_MAX, .y1 = INT_MAX,
++					  .x2 = 0, .y2 = 0 };
++	bool current_damage_valid = false;
+ 	int ret, idx;
+ 
+ 	ret = drm_gem_fb_begin_cpu_access(fb, DMA_FROM_DEVICE);
+@@ -356,6 +360,14 @@ void drm_sysfb_plane_helper_atomic_update(struct drm_plane *plane, struct drm_at
+ 		struct iosys_map dst = sysfb->fb_addr;
+ 		struct drm_rect dst_clip = plane_state->dst;
+ 
++		if (of_machine_is_compatible("huawei,mrr-w29-va")) {
++			current_damage.x1 = min(current_damage.x1, damage.x1);
++			current_damage.y1 = min(current_damage.y1, damage.y1);
++			current_damage.x2 = max(current_damage.x2, damage.x2);
++			current_damage.y2 = max(current_damage.y2, damage.y2);
++			current_damage_valid = true;
++		}
++
+ 		if (!drm_rect_intersect(&dst_clip, &damage))
+ 			continue;
+ 
+@@ -364,6 +376,32 @@ void drm_sysfb_plane_helper_atomic_update(struct drm_plane *plane, struct drm_at
+ 			     &shadow_plane_state->fmtcnv_state);
+ 	}
+ 
++	if (of_machine_is_compatible("huawei,mrr-w29-va") &&
++	    sysfb->mrr_last_damage_valid && current_damage_valid) {
++		struct iosys_map dst = sysfb->fb_addr;
++		struct drm_rect dst_clip = plane_state->dst;
++		struct drm_rect old_damage = sysfb->mrr_last_damage;
++
++		if (drm_rect_intersect(&dst_clip, &old_damage)) {
++			iosys_map_incr(&dst, drm_fb_clip_offset(dst_pitch, dst_format, &dst_clip));
++			blit_to_crtc(&dst, &dst_pitch, shadow_plane_state->data, fb,
++				     &old_damage, &shadow_plane_state->fmtcnv_state);
++		}
++	}
++
++	if (of_machine_is_compatible("huawei,mrr-w29-va")) {
++		/* A full update does not need to be replayed on the next commit. */
++		if (current_damage_valid &&
++		    (current_damage.x1 != 0 || current_damage.y1 != 0 ||
++		     current_damage.x2 != sysfb->fb_mode.hdisplay ||
++		     current_damage.y2 != sysfb->fb_mode.vdisplay)) {
++			sysfb->mrr_last_damage = current_damage;
++			sysfb->mrr_last_damage_valid = true;
++		} else {
++			sysfb->mrr_last_damage_valid = false;
++		}
++	}
++
+ 	drm_dev_exit(idx);
+ out_drm_gem_fb_end_cpu_access:
+ 	drm_gem_fb_end_cpu_access(fb, DMA_FROM_DEVICE);
+

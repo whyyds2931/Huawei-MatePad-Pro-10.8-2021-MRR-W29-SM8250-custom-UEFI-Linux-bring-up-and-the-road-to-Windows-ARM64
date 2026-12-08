@@ -1,0 +1,41 @@
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+index 3d8f5a81e..95ce4234f 100644
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1705,6 +1705,7 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
+ {
+ 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+ 	int ret;
++	bool frame_gen_enabled;
+ 
+ 	if (ctrl->wake_irq > 0) {
+ 		if (!irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
+@@ -1755,8 +1756,26 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
+ 				ctrl->intr_mask);
+ 
+ 		usleep_range(100, 105);
+-		if (!swrm_wait_for_frame_gen_enabled(ctrl))
+-			dev_err(ctrl->dev, "link failed to connect\n");
++		frame_gen_enabled = swrm_wait_for_frame_gen_enabled(ctrl);
++		if (!frame_gen_enabled) {
++			/*
++			 * DIAG(v75/T-2): a lost CLK_START pulse leaves the controller
++			 * configured but with no frame generator.  Reinitialize once
++			 * before reporting resume failure; do not loop indefinitely or
++			 * let the caller use a link that never started.
++			 */
++			dev_warn(ctrl->dev,
++				 "frame generator did not start; retrying SoundWire init\n");
++			ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
++			usleep_range(100, 105);
++			qcom_swrm_init(ctrl);
++			frame_gen_enabled = swrm_wait_for_frame_gen_enabled(ctrl);
++		}
++
++		if (!frame_gen_enabled) {
++			dev_err(ctrl->dev, "link failed to connect after recovery\n");
++			return -EIO;
++		}
+ 
+ 		ret = sdw_bus_exit_clk_stop(&ctrl->bus);
+ 		if (ret < 0)

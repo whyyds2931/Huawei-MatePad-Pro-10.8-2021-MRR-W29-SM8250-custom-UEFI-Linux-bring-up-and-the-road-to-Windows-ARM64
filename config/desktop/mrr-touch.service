@@ -1,0 +1,12 @@
+[Unit]
+Description=MRR GT7382 touchscreen bring-up
+After=systemd-udev-settle.service
+Before=graphical.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/mrr-load-touch
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

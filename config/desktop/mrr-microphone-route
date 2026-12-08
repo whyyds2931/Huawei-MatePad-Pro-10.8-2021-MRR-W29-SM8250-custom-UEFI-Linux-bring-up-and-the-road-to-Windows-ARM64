@@ -1,0 +1,44 @@
+#!/bin/sh
+# MRR-W29 mic4: initialise the analogue WCD938x inputs while codec PM is active.
+# Requires mic1's separate MultiMedia2 capture FE and mic4 reset retention DT.
+set -eu
+codec=/sys/bus/platform/devices/audio-codec
+grep -q 'huawei,mrr-kona-snd' /sys/firmware/devicetree/base/sound/compatible
+cmp -s /sys/firmware/devicetree/base/audio-codec/pinctrl-0 \
+       /sys/firmware/devicetree/base/audio-codec/pinctrl-1 || {
+    echo 'mrr-microphone-route: codec reset retention DT is required' >&2
+    exit 1
+}
+for attempt in $(seq 1 100); do
+    test -e /dev/snd/controlC0 && test -e "$codec/power/control" && break
+    sleep 0.2
+done
+test -e /dev/snd/controlC0
+old=$(cat "$codec/power/control")
+trap 'echo "$old" > "$codec/power/control"' EXIT
+echo on > "$codec/power/control"
+c(){ amixer -q -c0 cset name="$1" "$2"; }
+c 'MultiMedia2 Mixer TX_CODEC_DMA_TX_3' on
+for i in 0 1 2 3; do
+    c "TX DEC$i MUX" SWR_MIC
+    c "TX_AIF1_CAP Mixer DEC$i" on
+    c "TX_DEC$i Volume" 100
+done
+c 'TX SMIC MUX0' ADC0
+c 'TX SMIC MUX1' ADC3
+c 'TX SMIC MUX2' ADC1
+c 'TX SMIC MUX3' ADC2
+for i in 1 2 3 4; do
+    c "ADC$i Switch" on
+    c "ADC${i}_MIXER Switch" on
+    # Force the register write even if ALSA's restored cache has this value.
+    c "ADC$i Volume" 8
+    c "ADC$i Volume" 9
+done
+c 'ADC2 MUX' INP2
+c 'ADC2 MUX' INP3
+c 'ADC3 MUX' INP4
+c 'ADC3 MUX' INP6
+c 'ADC4 MUX' INP7
+c 'ADC4 MUX' INP5
+echo 'mrr-microphone-route: analogue inputs ready, ADC +13.5 dB, TX +16 dB'

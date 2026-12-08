@@ -1,0 +1,1 @@
+for f in /mnt/h/matepad-linux/out/candidate-v54-usb-stable/initramfs.img /mnt/h/matepad-linux/out/candidate-v56-adsp-usb/initramfs.img; do echo ---$f; gzip -dc "$f" | cpio -t 2>/dev/null | grep -E 'ath11k|mrr_htnv|bdwlan|adsp|a650_zap|mrr_gt|bluetooth' | head -40; done

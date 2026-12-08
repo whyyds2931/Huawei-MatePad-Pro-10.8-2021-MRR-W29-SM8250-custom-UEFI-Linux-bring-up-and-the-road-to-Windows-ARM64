@@ -8,16 +8,33 @@
 #include "sm8250-huawei-mrr-w29-common.dtsi"
 
 / {
-	model = "Huawei MatePad Pro 10.8 2021 (Tianma)";
-	compatible = "huawei,mrr-w29", "qcom,sm8250";
+	model = "Huawei MatePad Pro 10.8 2021 (MRR-W29 VA)";
+	compatible = "huawei,mrr-w29-va", "huawei,mrr-w29", "qcom,sm8250";
 };
 
 &display_panel {
-	compatible = "huawei,mrr-w29-tianma-nt36532", "novatek,nt36532";
-	status = "okay";
+	/*
+	 * Huawei's released MRR-W29 VA source identifies this panel as
+	 * AUO OTM1901A 10.8-inch video mode, driven as bonded dual-DSI.
+	 *
+	 * This file is the board BASE layer: everything that needs proprietary
+	 * bring-up (panel, mdss, GPU, DSP, audio) is disabled here so that the
+	 * conservative `-bringup.dts` can boot and be observed.  It is NOT the
+	 * DTS that ships: the flashed top-level is
+	 * `sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios.dts`, which
+	 * re-enables this node (plus mdss/dsi0/dsi1/PHYs) *after* including
+	 * every intermediate layer, so last-write-wins turns the panel on.
+	 *
+	 * A native DRM panel binding does exist and is in use:
+	 * `.scratch/panel-auo-otm1901a.c`, compatible "auo,otm1901a-mrr-w29".
+	 * Do not read this `disabled` as "the panel driver is not implemented".
+	 * See docs/display-panel-otm1901a-verified.md.
+	 */
+	status = "disabled";
 };
 
 &touchscreen {
-	firmware-name = "novatek/nt36532_tianma.bin";
-	status = "okay";
+	/* The VA hardware uses a Goodix GTX8 controller on I2C, not the old
+	 * Novatek SPI placeholder.  Mainline support is not wired yet. */
+	status = "disabled";
 };

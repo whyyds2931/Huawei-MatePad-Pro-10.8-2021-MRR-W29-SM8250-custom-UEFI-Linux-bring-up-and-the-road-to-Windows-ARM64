@@ -1,0 +1,2 @@
+# USB/charging follow-up for stable-v2.  Keep all other v2 options unchanged.
+CONFIG_CHARGER_QCOM_SMB5=y

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * MRR-W29 speaker experiment on the validated microphone graph.
+ *
+ * The v89 capture DT is the baseline.  This file restores only the four
+ * SmartPA playback link and points its CPU DAI at Primary TDM RX 0.  The
+ * WCD capture link, SoundWire nodes, and microphone routes are inherited
+ * unchanged from the capture profile.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-capture-v71-pd.dts"
+
+&sound {
+	/* Keep the inherited microphone routes and add the FE-to-speaker route. */
+	audio-routing =
+		"AMIC1", "MIC BIAS1",
+		"AMIC2", "MIC BIAS2",
+		"AMIC3", "MIC BIAS3",
+		"AMIC4", "MIC BIAS3",
+		"AMIC5", "MIC BIAS4",
+		"ADC1", "AMIC1",
+		"ADC2", "AMIC2",
+		"ADC3", "AMIC3",
+		"ADC4", "AMIC4",
+		"TX SWR_ADC0", "ADC1_OUTPUT",
+		"TX SWR_ADC1", "ADC2_OUTPUT",
+		"TX SWR_ADC2", "ADC3_OUTPUT",
+		"TX SWR_ADC3", "ADC4_OUTPUT",
+		"Primary TDM0 Playback", "MultiMedia1 Playback";
+
+	speaker-dai-link {
+		link-name = "Primary TDM0 Playback";
+		no-pcm;
+
+		cpu {
+			sound-dai = <&q6afedai PRIMARY_TDM_RX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&aw1852_0>, <&aw1852_1>,
+				<&aw1852_2>, <&aw1852_3>;
+		};
+	};
+};
+
+/* The capture profile disables the SmartPAs; v89 proved these four nodes. */
+&aw1852_0 { status = "okay"; };
+&aw1852_1 { status = "okay"; };
+&aw1852_2 { status = "okay"; };
+&aw1852_3 { status = "okay"; };

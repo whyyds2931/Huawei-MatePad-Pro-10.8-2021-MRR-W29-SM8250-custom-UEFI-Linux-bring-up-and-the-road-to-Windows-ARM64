@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* USB3 peripheral v4: v3 plus a static QMP lane orientation. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios-usb3-peripheral-v3.dts"
+
+&usb_1_qmpphy {
+	/* Do not register the Type-C orientation notifier while Type-C remains
+	 * intentionally disabled.  The board is tested in fixed peripheral mode. */
+	/delete-property/ orientation-switch;
+};
+
+&usb_1_qmpphy_usb_ss_in {
+	/* qmp-combo maps {1,0} to TYPEC_ORIENTATION_NORMAL. */
+	data-lanes = <1 0>;
+};

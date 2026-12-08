@@ -1,0 +1,31 @@
+diff --git a/sound/soc/qcom/qdsp6/q6afe-dai.c b/sound/soc/qcom/qdsp6/q6afe-dai.c
+--- a/sound/soc/qcom/qdsp6/q6afe-dai.c
++++ b/sound/soc/qcom/qdsp6/q6afe-dai.c
+@@ -281,6 +281,26 @@ static int q6tdm_hw_params(struct snd_pcm_substream *substream,
+ 	tdm->ctrl_data_out_enable = dai_data->priv[dai->id].data_out_enable;
+ 	tdm->ctrl_invert_sync = dai_data->priv[dai->id].invert_sync;
+ 	tdm->ctrl_data_delay = dai_data->priv[dai->id].data_delay;
+ 
++	/*
++	 * MRR-W29 speaker frame is fixed: four 32-bit slots, one per AW88262.
++	 * The DSP rejects a port whose channel count / slot map does not match
++	 * the four-channel AFE group it was enabled in, so do not inherit the
++	 * PCM parameters here (stereo/S16 defaults otherwise narrow the port
++	 * config and the slot mapping comes back with EBADPARAM -22).
++	 */
++	if (dai->id == PRIMARY_TDM_RX_0 || dai->id == TERTIARY_TDM_RX_0) {
++		int i;
++
++		tdm->num_channels = 4;
++		tdm->bit_width = 32;
++		tdm->nslots_per_frame = 4;
++		tdm->slot_width = 32;
++		tdm->slot_mask = 0xf;
++		for (i = 0; i < 4; i++)
++			tdm->ch_mapping[i] = i * 4;
++		for (i = 4; i < AFE_PORT_MAX_AUDIO_CHAN_CNT; i++)
++			tdm->ch_mapping[i] = Q6AFE_CMAP_INVALID;
++	}
+ 
+ 	return 0;
+ }

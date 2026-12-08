@@ -1,0 +1,13 @@
+[Unit]
+Description=MatePad isolated QMP PHY for USB9 board configuration
+After=local-fs.target
+ConditionPathExists=/proc/device-tree/chosen/mrr,usb9-phy
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mrr-usb9-phy
+RemainAfterExit=yes
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

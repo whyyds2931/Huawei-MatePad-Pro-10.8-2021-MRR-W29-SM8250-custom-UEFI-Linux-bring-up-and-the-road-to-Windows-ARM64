@@ -1,0 +1,14 @@
+[Unit]
+Description=MRR-W29 QCA6390 radio + AW88262 SmartPA module closure
+Documentation=file:///usr/share/doc/mrr/radio-audio-bringup.md
+After=systemd-udevd.service systemd-modules-load.service
+Before=NetworkManager.service bluetooth.service
+ConditionPathExists=/usr/lib/mrr-modules/stable-v2/ath11k_pci.ko
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/mrr-radio-audio-load
+
+[Install]
+WantedBy=multi-user.target

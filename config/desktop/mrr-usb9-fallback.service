@@ -1,0 +1,11 @@
+[Unit]
+Description=One-time USB9 boot verification and bootloader fallback
+After=local-fs.target
+ConditionPathExists=/proc/device-tree/chosen/mrr,usb9-phy
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/mrr-usb9-fallback
+
+[Install]
+WantedBy=multi-user.target

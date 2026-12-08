@@ -1,0 +1,5 @@
+--- a/arch/arm64/boot/dts/qcom/Makefile
++++ b/arch/arm64/boot/dts/qcom/Makefile
+@@ -508,3 +508,4 @@
+ dtb-$(CONFIG_ARCH_QCOM) += sm8250-huawei-mrr-w29-gpu-audio-capture-v71-pd.dtb
++dtb-$(CONFIG_ARCH_QCOM) += sm8250-huawei-mrr-w29-gpu-audio-capture-speaker-v84.dtb

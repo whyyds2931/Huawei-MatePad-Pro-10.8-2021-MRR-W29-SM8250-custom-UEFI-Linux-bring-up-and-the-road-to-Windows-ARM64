@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* USB repair v5: keep the current feature stack, force the known-good USB2
+ * peripheral path, and remove the QMP/PIPE dependency that stopped DWC3 from
+ * probing in v3/v4. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios-usb3-peripheral-v4.dts"
+
+&usb_1 {
+	qcom,select-utmi-as-pipe-clk;
+};
+
+&usb_1_dwc3 {
+	dr_mode = "peripheral";
+	/delete-property/ usb-role-switch;
+	maximum-speed = "high-speed";
+	phys = <&usb_1_hsphy>;
+	phy-names = "usb2-phy";
+};
+
+&usb_1_dwc3_hs_out { /delete-property/ remote-endpoint; };
+&pm8150b_hs_in { /delete-property/ remote-endpoint; };
+&usb_1_dwc3_ss_out { /delete-property/ remote-endpoint; };
+&usb_1_qmpphy_usb_ss_in { /delete-property/ remote-endpoint; };
+&usb_1_qmpphy { status = "disabled"; };
+&pm8150b_typec { status = "disabled"; };

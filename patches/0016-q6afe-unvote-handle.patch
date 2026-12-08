@@ -1,0 +1,13 @@
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+index 6ebb24782..000000000 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -2000,8 +2000,6 @@ int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 	if (!client_handle)
+ 		return -EINVAL;
+ 
+-	*client_handle = 0;
+-
+ 	pkt = p;
+ 	vote_cfg = p + APR_HDR_SIZE;
+ 

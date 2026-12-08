@@ -1,0 +1,342 @@
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -252,22 +252,22 @@
+ #define AICL_RERUN_TIME_MASK			GENMASK(1, 0)
+ 
+ #define SDP_CURRENT_UA			500000
+-#define CDP_CURRENT_UA			3000000
+-#define DCP_CURRENT_UA			3300000
++#define CDP_CURRENT_UA			1500000
++#define DCP_CURRENT_UA			1500000
+ #define CURRENT_MAX_UA			DCP_CURRENT_UA
+ 
+-/* pmi8150b registers represent current in increments of 1/40th of an amp */
++/* PM8150B USB input current: 50 mA per code, per vendor smb5 params. */
+ #define CURRENT_SCALE_FACTOR		50000
+ /* clang-format on */
+ 
+ enum charger_status {
+-	TRICKLE_CHARGE = 0,
++	INHIBIT_CHARGE = 0,
++	TRICKLE_CHARGE,
+ 	PRE_CHARGE,
+-	FAST_CHARGE,
+ 	FULLON_CHARGE,
+ 	TAPER_CHARGE,
+ 	TERMINATE_CHARGE,
+-	INHIBIT_CHARGE,
++	PAUSE_CHARGE,
+ 	DISABLE_CHARGE,
+ };
+ 
+@@ -342,50 +342,8 @@
+  */
+ static int smb5_apsd_get_charger_type(struct smb5_chip *chip, int *val)
+ {
+-	unsigned int apsd_stat, stat;
+-	int usb_online = 0;
+-	int rc;
+-
+-	rc = smb5_get_prop_usb_online(chip, &usb_online);
+-	if (!usb_online) {
+-		*val = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+-		return rc;
+-	}
+-
+-	rc = regmap_read(chip->regmap, chip->base + APSD_STATUS, &apsd_stat);
+-	if (rc < 0) {
+-		dev_err(chip->dev, "Failed to read apsd status, rc = %d", rc);
+-		return rc;
+-	}
+-	if (!(apsd_stat & APSD_DTC_STATUS_DONE_BIT)) {
+-		dev_err(chip->dev, "Apsd not ready");
+-		return -EAGAIN;
+-	}
+-
+-	rc = regmap_read(chip->regmap, chip->base + APSD_RESULT_STATUS, &stat);
+-	if (rc < 0) {
+-		dev_err(chip->dev, "Failed to read apsd result, rc = %d", rc);
+-		return rc;
+-	}
+-
+-	stat &= APSD_RESULT_STATUS_MASK;
+-
+-	if (stat & CDP_CHARGER_BIT){
+-		*val = POWER_SUPPLY_USB_TYPE_CDP;
+-	} else if (stat & DCP_CHARGER_BIT){
+-		*val = POWER_SUPPLY_USB_TYPE_DCP;
+-	} else if (stat & OCP_CHARGER_BIT){
+-		*val = POWER_SUPPLY_USB_TYPE_DCP;
+-	} else if (stat & FLOAT_CHARGER_BIT){
+-		*val = POWER_SUPPLY_USB_TYPE_DCP;
+-	} else if (stat & QC_2P0_BIT){
+-		*val = POWER_SUPPLY_USB_TYPE_DCP;
+-	} else if (stat & QC_3P0_BIT){
+-		*val = POWER_SUPPLY_USB_TYPE_DCP;
+-	} else {
+-		*val = POWER_SUPPLY_USB_TYPE_SDP;
+-	}
+-
++	/* External detector is not integrated yet. Do not reuse stale APSD bits. */
++	*val = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+ 	return 0;
+ }
+ 
+@@ -421,21 +379,16 @@
+ 		return rc;
+ 	}
+ 
+-	if (stat[1] & VBATT_GTET_INHIBIT_BIT) {
+-		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
+-		return 0;
+-	}
+-
+ 	stat[0] = stat[0] & BATTERY_CHARGER_STATUS_MASK;
+ 
+ 	switch (stat[0]) {
+ 	case TRICKLE_CHARGE:
+ 	case PRE_CHARGE:
+-	case FAST_CHARGE:
+ 	case FULLON_CHARGE:
+ 	case TAPER_CHARGE:
+ 		*val = POWER_SUPPLY_STATUS_CHARGING;
+ 		return rc;
++	case PAUSE_CHARGE:
+ 	case DISABLE_CHARGE:
+ 		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 		return rc;
+@@ -463,9 +416,9 @@
+ {
+ 	unsigned char val_raw;
+ 
+-	if (val > 4950000) {
++	if (val > CURRENT_MAX_UA) {
+ 		dev_err(chip->dev,
+-			"Can't set current limit higher than 4950000uA");
++			"Current limit exceeds validated 1500000uA ceiling");
+ 		return -EINVAL;
+ 	}
+ 	val_raw = val / CURRENT_SCALE_FACTOR;
+@@ -482,53 +435,9 @@
+ 
+ static void smb5_status_change_work(struct work_struct *work)
+ {
+-	unsigned int charger_type, current_ua;
+-	int usb_online = 0;
+-	int count, rc;
+-	struct smb5_chip *chip;
+-
+-	chip = container_of(work, struct smb5_chip, status_change_work.work);
+-
+-	smb5_get_prop_usb_online(chip, &usb_online);
+-	if (!usb_online)
+-		return;
+-
+-	for (count = 0; count < 3; count++) {
+-		dev_dbg(chip->dev, "get charger type retry %d\n", count);
+-		rc = smb5_apsd_get_charger_type(chip, &charger_type);
+-		if (rc != -EAGAIN)
+-			break;
+-		msleep(100);
+-	}
+-
+-	if (rc < 0 && rc != -EAGAIN) {
+-		dev_err(chip->dev, "get charger type failed: %d\n", rc);
+-		return;
+-	}
+-
+-	if (rc < 0) {
+-		rc = regmap_update_bits(chip->regmap, chip->base + CMD_APSD,
+-					APSD_RERUN_BIT, APSD_RERUN_BIT);
+-		schedule_delayed_work(&chip->status_change_work,
+-				      msecs_to_jiffies(1000));
+-		dev_dbg(chip->dev, "get charger type failed, rerun apsd\n");
+-		return;
+-	}
+-
+-	switch (charger_type) {
+-	case POWER_SUPPLY_USB_TYPE_CDP:
+-		current_ua = CDP_CURRENT_UA;
+-		break;
+-	case POWER_SUPPLY_USB_TYPE_DCP:
+-		current_ua = DCP_CURRENT_UA;
+-		break;
+-	case POWER_SUPPLY_USB_TYPE_SDP:
+-	default:
+-		current_ua = SDP_CURRENT_UA;
+-		break;
+-	}
+-
+-	smb5_set_current_limit(chip, current_ua);
++	struct smb5_chip *chip = container_of(work, struct smb5_chip,
++					    status_change_work.work);
++	/* Preserve firmware current limits until the external detector is ported. */
+ 	power_supply_changed(chip->chg_psy);
+ }
+ 
+@@ -566,7 +475,8 @@
+ 	}
+ 
+ 	if (stat & CHARGER_ERROR_STATUS_BAT_OV_BIT) {
+-		dev_err(chip->dev, "battery over-voltage");
++		*val = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
++		return 0;
+ 	}
+ 
+ 	rc = regmap_read(chip->regmap, chip->base + BATTERY_CHARGER_STATUS_7_REG,
+@@ -605,9 +515,13 @@
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		return smb5_get_current_limit(chip, &val->intval);
+-	case POWER_SUPPLY_PROP_CURRENT_NOW:
+-		return smb5_get_iio_chan(chip, chip->usb_in_i_chan,
+-					 &val->intval);
++	case POWER_SUPPLY_PROP_CURRENT_NOW: {
++		int ret = smb5_get_iio_chan(chip, chip->usb_in_i_chan,
++					    &val->intval);
++		if (!ret)
++			val->intval *= 5; /* Board is currently peripheral/sink only. */
++		return ret;
++	}
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+ 		return smb5_get_iio_chan(chip, chip->usb_in_v_chan,
+ 					 &val->intval);
+@@ -701,7 +615,7 @@
+ 
+ 	power_supply_changed(chip->chg_psy);
+ 
+-	rc = regmap_write(chip->regmap, BARK_BITE_WDOG_PET,
++	rc = regmap_write(chip->regmap, chip->base + BARK_BITE_WDOG_PET,
+ 			  BARK_BITE_WDOG_PET_BIT);
+ 	if (rc < 0)
+ 		dev_err(chip->dev, "Couldn't pet the dog rc=%d\n", rc);
+@@ -725,78 +639,9 @@
+ 
+ /* Init sequence derived from vendor downstream driver */
+ static const struct smb5_register smb5_init_seq[] = {
+-	{ .addr = USBIN_CMD_IL, .mask = USBIN_SUSPEND_BIT, .val = 0 },
+-	{ .addr = AICL_RERUN_TIME_CFG, .mask = AICL_RERUN_TIME_MASK, .val = 0 },
+-	/*
+-	 * By default configure us as an upstream facing port
+-	 * FIXME: This will be handled by the type-c driver
+-	 */
+-	{ .addr = TYPE_C_MODE_CFG,
+-	  .mask = EN_TRY_SNK_BIT | EN_SNK_ONLY_BIT,
+-	  .val = EN_TRY_SNK_BIT },
+-	{ .addr = TYPEC_TYPE_C_VCONN_CONTROL,
+-	  .mask = VCONN_EN_ORIENTATION_BIT | VCONN_EN_SRC_BIT |
+-		  VCONN_EN_VALUE_BIT,
+-	  .val = VCONN_EN_SRC_BIT },
+-	{ .addr = DEBUG_ACCESS_SRC_CFG,
+-	  .mask = EN_UNORIENTED_DEBUG_ACCESS_SRC_BIT,
+-	  .val = EN_UNORIENTED_DEBUG_ACCESS_SRC_BIT },
+-	{ .addr = TYPE_C_EXIT_STATE_CFG,
+-	  .mask = SEL_SRC_UPPER_REF_BIT,
+-	  .val = SEL_SRC_UPPER_REF_BIT },
+-	/*
+-	 * Disable Type-C factory mode and stay in Attached.SRC state when VCONN
+-	 * over-current happens
+-	 */
+-	{ .addr = TYPE_C_CFG,
+-	  .mask = BC1P2_START_ON_CC_BIT,
+-	  .val = 0 },
+-	{ .addr = TYPE_C_DEBUG_ACCESS_SINK,
+-	  .mask = TYPEC_DEBUG_ACCESS_SINK_MASK,
+-	  .val = 0x17 },
+-	/* Configure VBUS for software control */
+-	{ .addr = OTG_CFG, .mask = OTG_EN_SRC_CFG_BIT, .val = 0 },
+-	/*
+-	 * Use VBAT to determine the recharge threshold when battery is full
+-	 * rather than the state of charge.
+-	 */
+-	{ .addr = CHARGE_RCHG_SOC_THRESHOLD_CFG_REG,
+-	  .mask = CHARGE_RCHG_SOC_THRESHOLD_CFG_MASK,
+-	  .val = 98 },
+-	/* Enable charging */
+-	{ .addr = CHARGING_ENABLE_CMD,
+-	  .mask = CHARGING_ENABLE_CMD_BIT,
+-	  .val = CHARGING_ENABLE_CMD_BIT },
+-	/* Enable BC1P2 Src detect */
+-	{ .addr = USBIN_OPTIONS_1_CFG,
+-	  .mask = BC1P2_SRC_DETECT_BIT,
+-	  .val = BC1P2_SRC_DETECT_BIT },
+-	/* Set the default SDP charger type to a 500ma USB 2.0 port */
+-	{ .addr = USBIN_ICL_OPTIONS,
+-	  .mask = USBIN_MODE_CHG_BIT,
+-	  .val = USBIN_MODE_CHG_BIT },
+-	{ .addr = CMD_ICL_OVERRIDE,
+-	  .mask = ICL_OVERRIDE_BIT,
+-	  .val = 0 },
+-	{ .addr = USBIN_LOAD_CFG,
+-	  .mask = ICL_OVERRIDE_AFTER_APSD_BIT,
+-	  .val = 0 },
+-	/* Disable watchdog */
+-	{ .addr = SNARL_BARK_BITE_WD_CFG, .mask = 0xff, .val = 0 },
+-	{ .addr = WD_CFG,
+-	  .mask = WATCHDOG_TRIGGER_AFP_EN_BIT | WDOG_TIMER_EN_ON_PLUGIN_BIT |
+-		  BARK_WDOG_INT_EN_BIT,
+-	  .val = 0 },
+-	/*
+-	 * Enable Automatic Input Current Limit, this will slowly ramp up the current
+-	 * When connected to a wall charger, and automatically stop when it detects
+-	 * the charger current limit (voltage drop?) or it reaches the programmed limit.
+-	 */
+-	{ .addr = USBIN_AICL_OPTIONS_CFG,
+-	  .mask = USBIN_AICL_PERIODIC_RERUN_EN_BIT | USBIN_AICL_ADC_EN_BIT
+-			| USBIN_AICL_EN_BIT | SUSPEND_ON_COLLAPSE_USBIN_BIT,
+-	  .val = USBIN_AICL_PERIODIC_RERUN_EN_BIT | USBIN_AICL_ADC_EN_BIT
+-			| USBIN_AICL_EN_BIT | SUSPEND_ON_COLLAPSE_USBIN_BIT },
++	/* Vendor smblib_apsd_enable: usb_third_bc_12 forces this bit off. */
++	{ .addr = USBIN_OPTIONS_1_CFG, .mask = BC1P2_SRC_DETECT_BIT, .val = 0 },
++	/* Keep the firmware's AICL, current, watchdog, Type-C and VCONN policy. */
+ };
+ 
+ static int smb5_init_hw(struct smb5_chip *chip)
+@@ -874,10 +719,6 @@
+ 				     "Couldn't get usb_in_i_uv IIO channel\n");
+ 	}
+ 
+-	rc = smb5_init_hw(chip);
+-	if (rc < 0)
+-		return rc;
+-
+ 	supply_config.drv_data = chip;
+ 	supply_config.fwnode = pdev->dev.fwnode;
+ 
+@@ -908,11 +749,17 @@
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Failed to init status change work\n");
+ 
+-	rc = (chip->batt_info->voltage_max_design_uv - 3487500) / 7500 + 1;
++	if (chip->batt_info->voltage_max_design_uv < 3600000 ||
++	    chip->batt_info->voltage_max_design_uv > 4400000)
++		return dev_err_probe(chip->dev, -EINVAL, "Invalid MRR battery voltage\n");
++	rc = (chip->batt_info->voltage_max_design_uv - 3600000) / 10000;
+ 	rc = regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
+ 				FLOAT_VOLTAGE_SETTING_MASK, rc);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc, "Couldn't set vbat max\n");
++	rc = smb5_init_hw(chip);
++	if (rc < 0)
++		return rc;
+ 
+ 	rc = smb5_init_irq(chip, &irq, "bat-ov", smb5_handle_batt_overvoltage);
+ 	if (rc < 0)
+@@ -944,7 +791,7 @@
+ }
+ 
+ static const struct of_device_id smb5_match_id_table[] = {
+-	{ .compatible = "qcom,pm8150b-charger", .data = "pm8150b" },
++	{ .compatible = "huawei,mrr-pm8150b-charger", .data = "pm8150b" },
+ 	{ /* sentinal */ }
+ };
+ MODULE_DEVICE_TABLE(of, smb5_match_id_table);
+@@ -952,7 +799,7 @@
+ static struct platform_driver qcom_spmi_smb5 = {
+ 	.probe = smb5_probe,
+ 	.driver = {
+-		.name = "qcom-pm8150b-charger",
++		.name = "mrr-pm8150b-charger",
+ 		.of_match_table = smb5_match_id_table,
+ 		},
+ };

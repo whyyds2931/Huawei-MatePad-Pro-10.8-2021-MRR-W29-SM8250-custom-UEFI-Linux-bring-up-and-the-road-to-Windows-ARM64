@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* v59: MRR capture path with board-scoped LPASS handoff compatibility. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-capture-v58.dts"
+
+/* The Huawei boot firmware has already configured LPASS core clocks and
+ * rejects the optional Linux vote. This property gates the narrow q6afe
+ * compatibility path; it does not make AFE port/parameter errors succeed. */
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@4} {
+	qcom,mrr-lpass-preconfigured;
+};
+
+/* Capture-only testing must not instantiate the four SmartPA I2C buses. */
+&i2c1 { status = "disabled"; };
+&i2c3 { status = "disabled"; };
+
+/* TX capture needs the VA macro as the txmacro fsgen provider. RX remains
+ * enabled because WCD938x's codec binding requires its RX SoundWire child. */
+&vamacro { status = "okay"; };
+&txmacro { status = "okay"; };
+&swr2 { status = "okay"; };
+&wcd938x { status = "okay"; };

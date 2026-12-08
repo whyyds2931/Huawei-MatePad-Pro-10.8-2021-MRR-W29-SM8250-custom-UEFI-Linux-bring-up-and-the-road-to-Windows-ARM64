@@ -1,0 +1,18 @@
+{
+  "serial": "UDT6R21714000933",
+  "recovery_sha256": "f178361099ab187321f8678554ca29507a440f9805fcdfa31763318a81518f64",
+  "recovery_vbmeta_sha256": "fa71290ab285fb1694bb6e6fe860e11861c305d97b391037c18c425e18540d58",
+  "written": [
+    "recovery_vbmeta",
+    "recovery"
+  ],
+  "preserved": [
+    "boot",
+    "preload",
+    "super",
+    "userdata",
+    "gpt",
+    "misc",
+    "nv"
+  ]
+}

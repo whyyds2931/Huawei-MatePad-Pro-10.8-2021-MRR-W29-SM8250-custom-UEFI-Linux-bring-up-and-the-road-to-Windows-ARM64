@@ -1,0 +1,1 @@
+ls -ld /home/whyyds/edk2-msm /home/whyyds/edk2-msm/Platform/Huawei/sm8250 2>/dev/null || true

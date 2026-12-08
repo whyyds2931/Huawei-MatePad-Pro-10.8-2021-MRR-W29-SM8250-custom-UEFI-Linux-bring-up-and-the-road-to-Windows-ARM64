@@ -1,0 +1,33 @@
+From: MatePad Linux bring-up <noreply@example.invalid>
+Subject: [PATCH] drm/shmem: clean newly allocated WC pages on arm64
+
+Shmem page allocation/zeroing uses the cached linear mapping. Before the
+first WC mapping or non-coherent GPU access, clean those writes to the
+point of coherency, as done by the arm64 coherent DMA preparation helper.
+Otherwise dirty lines can later overwrite the GPU's result. No per-frame
+flush or global change to the default shmem cache policy is introduced.
+
+--- a/drivers/gpu/drm/drm_gem_shmem_helper.c
++++ b/drivers/gpu/drm/drm_gem_shmem_helper.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <linux/dma-buf.h>
++#include <linux/dma-map-ops.h>
+ #include <linux/export.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+@@ -254,6 +255,13 @@
+ #ifdef CONFIG_X86
+ 	if (shmem->map_wc)
+ 		set_pages_array_wc(pages, obj->size >> PAGE_SHIFT);
++#elif defined(CONFIG_ARM64)
++	if (shmem->map_wc) {
++		unsigned long i;
++
++		for (i = 0; i < (obj->size >> PAGE_SHIFT); i++)
++			arch_dma_prep_coherent(pages[i], PAGE_SIZE);
++	}
+ #endif
+ 
+ 	shmem->pages = pages;

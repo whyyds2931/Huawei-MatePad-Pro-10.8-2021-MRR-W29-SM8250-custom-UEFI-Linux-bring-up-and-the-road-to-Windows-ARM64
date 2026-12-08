@@ -1,0 +1,8 @@
+# Gravity-v1: SLPI QRTR transport and uinput endpoint.
+# This fragment is merged only into the gravity-v1 build; v102 kernel.config
+# remains untouched.
+CONFIG_QRTR=y
+CONFIG_QRTR_SMD=y
+CONFIG_QCOM_FASTRPC=y
+CONFIG_INPUT=y
+CONFIG_INPUT_UINPUT=y

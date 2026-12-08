@@ -1,0 +1,1 @@
+for f in /mnt/h/matepad-linux/out/candidate-v54-usb-stable/mrr-w29-esp-v54.img /mnt/h/matepad-linux/out/candidate-v56-adsp-usb/mrr-w29-esp-v56.img; do echo ---$f; mtype -i "$f" ::/simpleinit.uefi.conf | sed -n '1,120p'; done

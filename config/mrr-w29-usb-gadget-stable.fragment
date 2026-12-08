@@ -1,0 +1,9 @@
+# Stable v48 ADSP-only baseline: provide the diagnostic USB serial function
+# without enabling the full WCD938x/SoundWire machine driver.
+CONFIG_USB_DWC3_GADGET=y
+CONFIG_USB_F_SERIAL=y
+CONFIG_USB_U_SERIAL=y
+CONFIG_USB_G_SERIAL=y
+CONFIG_USB_F_ACM=y
+CONFIG_USB_AUTOSUSPEND_DELAY=0
+CONFIG_USB_QCOM_EUD=m

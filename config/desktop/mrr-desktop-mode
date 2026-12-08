@@ -1,0 +1,137 @@
+#!/bin/bash
+# mrr-desktop-mode - control whether the MRR-W29 Arch image boots to a
+# graphical session.
+#
+#   mrr-desktop-mode status      show the current state
+#   mrr-desktop-mode enable      default to graphical.target (needs the
+#                                Weston gate stamp from mrr-weston --gate)
+#   mrr-desktop-mode disable     back to multi-user.target
+#   mrr-desktop-mode reset-gate  drop the stamp after a kernel or Mesa change
+#
+# No display manager is used.  The graphical session is the tty1 autologin
+# running mrr-start-plasma, and SDDM stays masked: its SeatManager can start a
+# second greeter on a VT that already hosts the autologin session, which
+# demotes the live session and breaks KWin (docs/sddm-vt-conflict-fix-20261126.md).
+#
+# The gate exists on purpose.  The device tree keeps the panel disabled, so
+# scanout goes through simpledrm on the UEFI framebuffer while GL runs on the
+# msm render node.  That cross-device path produced stale-pixel artefacts in
+# the Xorg experiments (docs/gpu-desktop-validation.md), so a compositor is
+# only allowed to become the default boot target after a timed Weston run has
+# kept the hardware renderer without new GPU faults.
+#
+# Safety net: serial gettys (ttyGS0, ttyMSM0) and sshd stay enabled in every
+# mode, so a broken graphical session never costs console access.
+
+set -u
+
+GATE_STAMP=/var/lib/mrr/weston-gate-ok
+
+say() { printf '%s\n' "$*"; }
+
+gate_ok() {
+    [ -f "$GATE_STAMP" ] || return 1
+    grep -q '^renderer=.*\(FD650\|Adreno\|freedreno\)' "$GATE_STAMP" || return 1
+    return 0
+}
+
+show_status() {
+    local target dm_enabled autologin_user session
+    target=$(systemctl get-default 2>/dev/null || echo unknown)
+    dm_enabled=$(systemctl is-enabled sddm.service 2>/dev/null || true)
+    [ -n "$dm_enabled" ] || dm_enabled='not-installed'
+    autologin_user=$(sed -n 's/.*--autologin \([^ ]*\).*/\1/p' \
+        /etc/systemd/system/getty@tty1.service.d/autologin.conf 2>/dev/null | head -1)
+    # loginctl's column order depends on which fields exist, so ask logind
+    # about each session instead of parsing the table.
+    session=
+    for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+        [ "$(loginctl show-session "$id" -p Class --value 2>/dev/null)" = user ] || continue
+        [ "$(loginctl show-session "$id" -p Seat --value 2>/dev/null)" = seat0 ] || continue
+        session="session $id, $(loginctl show-session "$id" -p Name --value 2>/dev/null)"
+        session="$session on $(loginctl show-session "$id" -p TTY --value 2>/dev/null)"
+        break
+    done
+
+    say "default target : $target"
+    say "display manager: $dm_enabled (sddm is intentionally masked)"
+    say "tty1 autologin : ${autologin_user:-none}"
+    say "graphical login: ${session:-none}"
+
+    if gate_ok; then
+        say 'weston gate    : PASSED'
+        sed 's/^/                 /' "$GATE_STAMP"
+    elif [ -f "$GATE_STAMP" ]; then
+        say 'weston gate    : stamp present but does not record a hardware renderer'
+        sed 's/^/                 /' "$GATE_STAMP"
+    else
+        say 'weston gate    : not passed (run: mrr-weston --gate)'
+    fi
+
+    say ''
+    say 'installed:'
+    for pkg in weston plasma-workspace kwin sddm konsole dolphin; do
+        if pacman -Q "$pkg" >/dev/null 2>&1; then
+            printf '  %-18s %s\n' "$pkg" "$(pacman -Q "$pkg" | awk '{print $2}')"
+        else
+            printf '  %-18s %s\n' "$pkg" 'missing'
+        fi
+    done
+}
+
+do_enable() {
+    local force=0
+    [ "${1:-}" = '--force' ] && force=1
+
+    if ! gate_ok && [ "$force" = 0 ]; then
+        say 'refusing to enable: the Weston gate has not passed.'
+        say ''
+        say 'Run the gate first (60 s, keeps the framebuffer console usable):'
+        say '  mrr-weston --gate 60'
+        say ''
+        say 'To override anyway (expect trails and no way to diagnose them):'
+        say '  mrr-desktop-mode enable --force'
+        return 1
+    fi
+    if [ "$force" = 1 ] && ! gate_ok; then
+        say 'WARNING: enabling without a passed Weston gate.'
+    fi
+
+    systemctl set-default graphical.target || return 1
+    # There is no display manager: the session comes from the tty1 autologin
+    # (see docs/sddm-vt-conflict-fix-20261126.md).  SDDM must stay masked, and
+    # mrr-start-plasma refuses to run unless graphical.target is the default.
+    systemctl enable getty@tty1.service 2>/dev/null || true
+    systemctl mask sddm.service 2>/dev/null || true
+    say 'default target is now graphical.target'
+    say ''
+    say 'Revert:  mrr-desktop-mode disable'
+    say ''
+    say 'Serial gettys and sshd stay enabled, so recovery does not need a USB cable.'
+}
+
+do_disable() {
+    systemctl set-default multi-user.target || return 1
+    say 'default target is now multi-user.target'
+    say 'The running session keeps going until it exits; to leave it now:'
+    say '  loginctl terminate-session <id>   (id from loginctl list-sessions)'
+}
+
+do_reset_gate() {
+    if [ -f "$GATE_STAMP" ]; then
+        rm -f "$GATE_STAMP"
+        say 'gate stamp removed'
+    else
+        say 'no gate stamp to remove'
+    fi
+    say 'Re-run mrr-weston --gate after any kernel, Mesa or firmware change.'
+}
+
+case "${1:-status}" in
+    status)     show_status ;;
+    enable)     shift; do_enable "$@" ;;
+    disable)    do_disable ;;
+    reset-gate) do_reset_gate ;;
+    -h|--help)  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) echo "usage: mrr-desktop-mode {status|enable|disable|reset-gate}" >&2; exit 2 ;;
+esac

@@ -1372,6 +1372,13 @@
 		drive-strength = <2>;
 	};
 
+	mclk2_active: mclk2_active-state {
+		pins = "gpio96";
+		function = "cam_mclk";
+		bias-disable;
+		drive-strength = <2>;
+	};
+
 	panel_dsi_active: panel_dsi_active-state {
 		pins = "gpio75";
 		function = "gpio";

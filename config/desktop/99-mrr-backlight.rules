@@ -1,0 +1,7 @@
+# MRR-W29 backlight permissions.
+# The DSI panel backlight is exposed as "mrr_rt8555_diag" (RT8555 driver).
+# Older images used "ktz8866-backlight"; keep the wildcard so either name works.
+# powerdevil must be able to write brightness directly: when it falls back to
+# the KAuth helper the write succeeds but powerdevil never refreshes its own
+# cached value (the driver emits no uevent), so the UI slider snaps back.
+SUBSYSTEM=="backlight", RUN+="/usr/bin/chmod 666 /sys/class/backlight/%k/brightness /sys/class/backlight/%k/bl_power"

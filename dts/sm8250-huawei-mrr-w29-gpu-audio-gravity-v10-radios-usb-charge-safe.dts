@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Safe USB/charging follow-up.
+ *
+ * Keep the known-good v2 USB2 peripheral diagnostic path intact so g_serial
+ * can bind and the host-side COM port remains available.  Only restore the
+ * PM8150B charger/fuel-gauge devices; leave Type-C role switching and USB3
+ * PHY disabled for a separate experiment.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios.dts"
+
+&pm8150b_charger {
+	monitored-battery = <&battery>;
+	status = "okay";
+};
+
+&pm8150b_fg {
+	monitored-battery = <&battery>;
+	power-supplies = <&pm8150b_charger>;
+	status = "okay";
+};
+
+&pm8150b_vbus {
+	status = "okay";
+};
+
+/* Intentionally inherit bringup's fixed peripheral/high-speed DWC3 setup. */

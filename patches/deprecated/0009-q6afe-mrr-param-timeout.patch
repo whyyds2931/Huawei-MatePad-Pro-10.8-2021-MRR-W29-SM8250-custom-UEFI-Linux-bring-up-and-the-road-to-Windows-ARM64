@@ -1,0 +1,16 @@
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -1110,6 +1110,13 @@
+ 	pdata->param_size = psize;
+ 
+ 	ret = afe_apr_send_pkt(afe, pkt, port, AFE_SVC_CMD_SET_PARAM);
++	if (ret == -ETIMEDOUT &&
++	    device_property_read_bool(afe->dev, "qcom,mrr-audio-compat")) {
++		/* The MRR vendor DSP may already own this AFE parameter. */
++		dev_warn(afe->dev,
++			 "MRR AFE parameter acknowledgement timed out; continuing\n");
++		return 0;
++	}
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE set params failed %d\n", ret);
+ 

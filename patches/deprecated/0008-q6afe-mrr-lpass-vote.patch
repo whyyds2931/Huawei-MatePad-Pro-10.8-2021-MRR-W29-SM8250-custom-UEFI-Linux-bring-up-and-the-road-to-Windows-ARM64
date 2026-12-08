@@ -1,0 +1,51 @@
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+index 40237267f..0fb240e1c 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -1200,6 +1200,7 @@ int q6afe_set_lpass_clock(struct device *dev, int clk_id, int attri,
+ {
+ 	struct q6afe *afe = dev_get_drvdata(dev->parent);
+ 	struct afe_clk_set cset = {0,};
++	int ret;
+ 
+ 	cset.clk_set_minor_version = AFE_API_VERSION_CLOCK_SET;
+ 	cset.clk_id = clk_id;
+@@ -1208,9 +1209,19 @@ int q6afe_set_lpass_clock(struct device *dev, int clk_id, int attri,
+ 	cset.clk_root = clk_root;
+ 	cset.enable = !!freq;
+ 
+-	return q6afe_set_param(afe, NULL, &cset, AFE_PARAM_ID_CLOCK_SET,
+-			       AFE_MODULE_CLOCK_SET, sizeof(cset),
+-			       AFE_CLK_TOKEN);
++	ret = q6afe_set_param(afe, NULL, &cset, AFE_PARAM_ID_CLOCK_SET,
++			      AFE_MODULE_CLOCK_SET, sizeof(cset), AFE_CLK_TOKEN);
++	if (ret && (clk_id == Q6AFE_LPASS_CLK_ID_TX_CORE_MCLK ||
++		    clk_id == Q6AFE_LPASS_CLK_ID_TX_CORE_NPL_MCLK ||
++		    clk_id == Q6AFE_LPASS_CLK_ID_RX_CORE_MCLK ||
++		    clk_id == Q6AFE_LPASS_CLK_ID_RX_CORE_NPL_MCLK ||
++		    clk_id == Q6AFE_LPASS_CLK_ID_VA_CORE_MCLK ||
++		    clk_id == Q6AFE_LPASS_CLK_ID_VA_CORE_2X_MCLK)) {
++		/* These core clocks are already configured by Huawei firmware. */
++		dev_warn(afe->dev, "LPASS clock %u unavailable; continuing\n", clk_id);
++		return 0;
++	}
++	return ret;
+ }
+ EXPORT_SYMBOL_GPL(q6afe_set_lpass_clock);
+ 
+@@ -1897,6 +1908,15 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 
+ 	ret = afe_apr_send_pkt(afe, pkt, NULL,
+ 			       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST);
++	if (ret && (hw_block_id == Q6AFE_LPASS_CORE_HW_MACRO_BLOCK ||
++		    hw_block_id == Q6AFE_LPASS_CORE_HW_DCODEC_BLOCK)) {
++		/* MRR-W29 firmware rejects this optional vote, while its LPASS
++		 * clocks are already owned by the boot firmware. Allow the
++		 * codec/macro drivers to continue probing. */
++		dev_warn(afe->dev, "LPASS hardware vote %u rejected; continuing\n",
++			hw_block_id);
++		ret = 0;
++	}
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE failed to vote (%d)\n", hw_block_id);
+ 

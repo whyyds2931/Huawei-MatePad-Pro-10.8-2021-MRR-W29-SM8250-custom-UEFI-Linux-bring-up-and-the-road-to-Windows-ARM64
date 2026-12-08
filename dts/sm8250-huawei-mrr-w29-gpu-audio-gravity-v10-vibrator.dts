@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* gravity-v9 baseline plus the stock MRR-W29 GPIO vibrator contract. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v1.dts"
+
+&tlmm {
+	vibrator_default: vibrator-default-state {
+		mux {
+			pins = "gpio72";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio72";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	vibrator_active: vibrator-active-state {
+		mux {
+			pins = "gpio72";
+			function = "gpio";
+		};
+		config {
+			pins = "gpio72";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+};
+
+&{/} {
+	vibrator_hw_config: vibrator-hw-config {
+		compatible = "qcom,qpnp-vibrator-gpio";
+		pinctrl-names = "default", "active";
+		pinctrl-0 = <&vibrator_default>;
+		pinctrl-1 = <&vibrator_active>;
+		status = "okay";
+	};
+};

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Stable aggregate radio profile layered on the v17 gravity/audio tree.
+ *
+ * This file deliberately keeps the validated audio, microphone, Hall, gyro,
+ * gravity and vibrator graph unchanged.  It only re-enables the QCA6390
+ * PMU/PCIe/UART6 nodes that the conservative bring-up layer disabled.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-vibrator.dts"
+
+/* Stock MRR-W29 QCA6390 rails: vddrfa0p95 is S6A, not the S5A 1.9 V rail. */
+&{/qca6390-pmu} {
+	status = "okay";
+	/delete-property/ vddasd-supply;
+	vddrfa0p95-supply = <&vreg_s6a_0p95>;
+};
+
+/* Keep the validated QCA6390 PCIe power/link description available for Wi-Fi. */
+&pcie0 {
+	status = "okay";
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+&pcie0_phy { status = "okay"; };
+&pcieport0 {
+	status = "okay";
+	wifi@0 {
+		qcom,calibration-variant = "Huawei_MRR-W29";
+	};
+};
+
+/* UART6 is the QCA6390 Bluetooth HCI transport. */
+&uart6 {
+	status = "okay";
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+	bluetooth {
+		status = "okay";
+		firmware-name = "mrr_htnv20.bin";
+	};
+};
+
+/* Audio already enables ADSP in the inherited v17 tree; retain its firmware
+ * and protection-domain graph rather than substituting the radio-only DTB. */
+&adsp {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/adsp.mdt";
+};
+
+/* SmartPA lives on this bus in the validated speaker graph. */
+&i2c3 { status = "okay"; };
+
+/*
+ * Native mainline DRM path (display-v1):
+ * the inherited bring-up layer disables mdss + panel and relies on
+ * simple-framebuffer. Re-enable both here, in the compiled top-level DTS,
+ * so this override comes after every included layer (last write wins).
+ *
+ * The msm-mdss driver asks for "mdp0-mem"/"mdp1-mem" interconnect paths;
+ * on this board the qnoc providers never register, so of_icc_get() keeps
+ * returning -EPROBE_DEFER and mdss never probes. Drop the bandwidth votes
+ * (same approach the repo already uses for pcie0/uart6).
+ */
+&mdss {
+	status = "okay";
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+&display_panel { status = "okay"; };
+&mdss_dsi0 { status = "okay"; };
+&mdss_dsi1 { status = "okay"; };
+&mdss_dsi0_phy {
+	status = "okay";
+	/* AUO OTM1901A PHY timings, byte-for-byte from the bootloader
+	 * (Huawei ABL) register dump taken on a state that renders:
+	 *   TIMING_CTRL_1..8  = clk_zero=0x20 clk_prepare=0x08
+	 *                       clk_trail=0x08 hs_exit=0x24 hs_zero=0x23
+	 *                       hs_prepare=0x08 hs_trail=0x08 hs_rqst=0x08
+	 *   TIMING_CTRL_12..13 = clk_pre=0x1c clk_post=0x18
+	 * Array order: clk_pre, clk_post, clk_zero, clk_trail, clk_prepare,
+	 * hs_zero, hs_trail, hs_prepare, hs_exit, hs_rqst, ta_go, ta_sure,
+	 * ta_get, hs_rqst_ckln.  Mainline's formula values and the vendor
+	 * 1080p blob both leave the panel black.
+	 */
+	qcom,otm1901a-phy-timings = /bits/ 8 <
+		0x1c 0x18 0x20 0x08 0x08 0x23 0x08 0x08
+		0x24 0x08 0x00 0x00 0x00 0x00>;
+	/* vreg_ctrl_0, vreg_ctrl_1, rescode_top, rescode_bot,
+	 * rbuf_ctrl, ctrl3 -- also captured from the bootloader.
+	 */
+	qcom,otm1901a-phy-lane = /bits/ 8 <
+		0x53 0x5c 0x3d 0x39 0x01 0x04>;
+};
+&mdss_dsi1_phy {
+	status = "okay";
+	qcom,otm1901a-phy-timings = /bits/ 8 <
+		0x1c 0x18 0x20 0x08 0x08 0x23 0x08 0x08
+		0x24 0x08 0x00 0x00 0x00 0x00>;
+	qcom,otm1901a-phy-lane = /bits/ 8 <
+		0x53 0x5c 0x3d 0x39 0x01 0x04>;
+};
+
+/*
+ * AUO OTM1901A uses 4 data lanes per DSI link, not 2. Vendor config sets
+ * PanelLane0..Lane3State=1 and the bootloader DSI_CTRL has LANE0..3 enabled;
+ * the inherited 2-lane endpoint leaves two lanes silent per side, so the DDIC
+ * never frame-locks and stays black. Override both bonded endpoints here
+ * (last write wins over the included common dtsi).
+ */
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+};
+&mdss_dsi1_out {
+	data-lanes = <0 1 2 3>;
+};
+&dispcc { status = "okay"; };
+&refgen { status = "okay"; };
+
+/* Panel and backlight bias rails, re-enabled after the bring-up layer. */
+&bl_vddpos_5p5 { status = "okay"; };
+&bl_vddneg_5p5 { status = "okay"; };
+&display_panel_dvdd_buck { status = "okay"; };
+&display_panel_dvdd_ldo { status = "okay"; };
+&backlight { status = "okay"; };
+
+/*
+ * i2c11 (geni) also asks for the qup-core interconnect path; with the sm8250
+ * qnoc providers absent the controller stays in -EPROBE_DEFER and the KTZ8866
+ * backlight never probes. Drop the votes so the backlight comes up.
+ */
+&i2c11 {
+	status = "okay";
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};

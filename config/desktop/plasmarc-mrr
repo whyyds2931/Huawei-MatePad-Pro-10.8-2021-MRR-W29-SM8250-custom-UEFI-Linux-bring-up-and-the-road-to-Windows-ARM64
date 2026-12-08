@@ -1,0 +1,8 @@
+# MRR-W29 Plasma shell theme (installed to ~mrr/.config/plasmarc).
+# Ant-Dark is the only desktop theme shipped here that carries a translucent
+# panel-background variant, which is what makes the panel blur actually render.
+[Theme]
+name=Ant-Dark
+
+[Wallpapers]
+usersWallpapers=/home/mrr/Pictures/catppuccin-touch.png

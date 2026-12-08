@@ -1,0 +1,44 @@
+diff --git a/sound/soc/qcom/mrr-kona.c b/sound/soc/qcom/mrr-kona.c
+index 0000000000..0000000000 100644
+--- a/sound/soc/qcom/mrr-kona.c
++++ b/sound/soc/qcom/mrr-kona.c
+@@ -25,6 +25,10 @@ struct mrr_kona_snd_data {
+ 	bool jack_setup;
+ };
+ 
++static const struct snd_soc_dapm_route mrr_kona_static_routes[] = {
++	/* Keep the capture FE connected when no UCM mixer is present. */
++	{ "MultiMedia1 Capture", NULL, "TX_CODEC_DMA_TX_3" },
++};
++
+ static int mrr_kona_snd_init(struct snd_soc_pcm_runtime *rtd)
+ {
+@@ -285,6 +289,25 @@ static int mrr_kona_platform_probe(struct platform_device *pdev)
+ 	ret = qcom_snd_parse_of(card);
+ 	if (ret)
+ 		return ret;
+ 
++	/*
++	 * qcom_snd_parse_of() owns the DT audio-routing array.  Append the
++	 * capture FE->BE route instead of replacing those codec routes.  The
++	 * stock userspace has no UCM profile to set MultiMedia1's mixer, so
++	 * without this route DPCM rejects HW_PARAMS with no backend enabled.
++	 */
++	{
++		unsigned int old_count = card->num_dapm_routes;
++		unsigned int add_count = ARRAY_SIZE(mrr_kona_static_routes);
++		struct snd_soc_dapm_route *routes;
++
++		routes = devm_kcalloc(dev, old_count + add_count,
++				      sizeof(*routes), GFP_KERNEL);
++		if (!routes)
++			return -ENOMEM;
++		memcpy(routes, card->dapm_routes,
++		       old_count * sizeof(*routes));
++		memcpy(routes + old_count, mrr_kona_static_routes,
++		       add_count * sizeof(*routes));
++		card->dapm_routes = routes;
++		card->num_dapm_routes = old_count + add_count;
++	}
++
+ 	card->driver_name = of_device_get_match_data(dev);

@@ -1,0 +1,15 @@
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -684,6 +684,11 @@ static int qcom_swrm_enumerate(struct sdw_bus *bus)
+ 		}
+ 	}
+ 
++	/* MRR-W29 diagnostic: the clock-stop resume path leaves both WCD
++	 * controllers with a dead frame generator and a full command FIFO.
++	 * Use the full reset/re-enumeration path until that hardware quirk is
++	 * understood; it is already the recovery path in this driver. */
++	ctrl->clock_stop_not_supported = true;
+ 	complete(&ctrl->enumeration);
+ 	return 0;
+ }

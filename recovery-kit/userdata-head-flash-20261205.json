@@ -1,0 +1,9 @@
+{
+  "serial": "UDT6R21714000933",
+  "partition": "userdata",
+  "kind": "full-geometry-f2fs-head",
+  "sha256": "5d424a3c27ea2dc551939bfb1a529e9aa34b3d539058419ca3882c986e25a291",
+  "bytes": 1073741824,
+  "uuid": "92975890-18a5-4724-917a-ef4ca85f99af",
+  "result": "OKAY"
+}

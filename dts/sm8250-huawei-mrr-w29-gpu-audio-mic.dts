@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* MRR-W29 GPU profile with a microphone-only WCD938x/SoundWire test. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio.dts"
+
+/* The SmartPA playback path is kept out of this test.  The AW88262 devices
+ * remain disabled so a missing speaker calibration file cannot defer the
+ * machine card while the capture path is being brought up. */
+&sound {
+	audio-routing =
+		"AMIC1", "MIC BIAS1",
+		"AMIC2", "MIC BIAS2",
+		"AMIC3", "MIC BIAS3",
+		"AMIC4", "MIC BIAS3",
+		"AMIC5", "MIC BIAS4",
+		"ADC1", "AMIC1",
+		"ADC2", "AMIC2",
+		"ADC3", "AMIC3",
+		"ADC4", "AMIC4",
+		"TX SWR_ADC0", "ADC1_OUTPUT",
+		"TX SWR_ADC1", "ADC2_OUTPUT",
+		"TX SWR_ADC2", "ADC3_OUTPUT",
+		"TX SWR_ADC3", "ADC4_OUTPUT";
+	/delete-node/ speaker-dai-link;
+	/delete-node/ wcd-capture-dai-link;
+
+	wcd-capture-dai-link {
+		link-name = "WCD Capture";
+
+		cpu {
+			sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
+		};
+
+		codec {
+			sound-dai = <&wcd938x 1>, <&swr2 0>, <&txmacro 0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+};
+
+&aw1852_0 { status = "disabled"; };
+&aw1852_1 { status = "disabled"; };
+&aw1852_2 { status = "disabled"; };
+&aw1852_3 { status = "disabled"; };
+
+/* The previous audio candidate disabled these nodes after seeing an AFE clock
+ * timeout.  This revision includes the matching ADSP firmware and retries the
+ * real WCD capture path, including the SoundWire interface clocks. */
+&wcd938x { status = "okay"; };
+
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@4} {
+	qcom,mrr-audio-compat;
+};
+&swr1 { status = "okay"; };
+&swr2 { status = "okay"; };
+&rxmacro { status = "okay"; };
+&txmacro { status = "okay"; };
+&vamacro { status = "okay"; };
+
+/* WCD938x reset is an active-low PMIC/codec reset line.  The generic MRR
+ * tree declares the GPIO but has no pinctrl state, so the codec can remain
+ * held in reset even when SoundWire is present. */
+&tlmm {
+	wcd938x_reset_default: wcd938x-reset-default-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <16>;
+		output-high;
+	};
+
+	wcd938x_reset_sleep: wcd938x-reset-sleep-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+		output-low;
+	};
+};
+
+&wcd938x {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&wcd938x_reset_default>;
+	pinctrl-1 = <&wcd938x_reset_sleep>;
+};
+

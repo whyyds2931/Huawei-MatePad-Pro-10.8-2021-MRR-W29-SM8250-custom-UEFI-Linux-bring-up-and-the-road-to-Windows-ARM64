@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* Conservative first boot profile: framebuffer, UFS, USB and keys. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29.dts"
+
+/* These nodes are still based on another SM8250 tablet's live FDT.  Keep the
+ * first boot observable and avoid firmware probe delays until Huawei blobs and
+ * GPIOs have been confirmed from an MRR-W29 dump. */
+&adsp { status = "disabled"; };
+&cdsp { status = "disabled"; };
+&slpi { status = "disabled"; };
+&venus { status = "disabled"; };
+&gpu { status = "disabled"; };
+&gpu_zap_shader { status = "disabled"; };
+&mdss { status = "disabled"; };
+&display_panel { status = "disabled"; };
+&touchscreen { status = "disabled"; };
+&camcc { status = "disabled"; };
+&camss { status = "disabled"; };
+&cci0 { status = "disabled"; };
+/* Keep the first boot independent of QCA6390 firmware and PCIe link bring-up. */
+&pcie0 { status = "disabled"; };
+&pcie0_phy { status = "disabled"; };
+&pcieport0 { status = "disabled"; };
+&i2c1 { status = "disabled"; };
+&i2c3 { status = "disabled"; };
+&sound { status = "disabled"; };
+&swr1 { status = "disabled"; };
+&swr2 { status = "disabled"; };
+&rxmacro { status = "disabled"; };
+&txmacro { status = "disabled"; };
+&vamacro { status = "disabled"; };
+
+&uart6 {
+	status = "okay";
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+	bluetooth { status = "disabled"; };
+};
+
+/* This diagnostic config omits the SM8250 interconnect provider. Leaving
+ * consumer phandles in place would defer these probes indefinitely. These
+ * deletions deliberately rely on boot firmware votes for the first test. */
+&ufs_mem_hc {
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+&usb_1 {
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+	/* No SSPHY in this profile: provide UTMI in place of the absent PIPE
+	 * clock. v9 left DEPCMD(0).CMDACT stuck on SETEPCONFIG. */
+	qcom,select-utmi-as-pipe-clk;
+};
+
+/* A disabled consumer does not prevent standalone providers from probing.
+ * These GPIO-controlled rails and codecs are inherited from the template. */
+&bl_vddpos_5p5 { status = "disabled"; };
+&bl_vddneg_5p5 { status = "disabled"; };
+&display_panel_dvdd_buck { status = "disabled"; };
+&display_panel_dvdd_ldo { status = "disabled"; };
+&camera_wide_vana { status = "disabled"; };
+&wcd938x { status = "disabled"; };
+&{/qca6390-pmu} { status = "disabled"; };
+&pm8150b_charger { status = "disabled"; };
+
+/* Firmware owns the panel for now. Avoid probing its unused clock provider. */
+&dispcc { status = "disabled"; };
+
+/* A diagnostic USB2 device connection to the PC. The Type-C/DP/SuperSpeed
+ * dependency chain still defers on this board; no host VBUS is sourced here.
+ * Keep endpoint labels but detach both sides of unused graph connections. */
+&usb_1_dwc3 {
+	dr_mode = "peripheral";
+	maximum-speed = "high-speed";
+	phys = <&usb_1_hsphy>;
+	phy-names = "usb2-phy";
+	/delete-property/ usb-role-switch;
+};
+&usb_1_dwc3_hs_out { /delete-property/ remote-endpoint; };
+&pm8150b_hs_in { /delete-property/ remote-endpoint; };
+&usb_1_dwc3_ss_out { /delete-property/ remote-endpoint; };
+&usb_1_qmpphy_usb_ss_in { /delete-property/ remote-endpoint; };
+&usb_1_qmpphy { status = "disabled"; };
+&pm8150b_typec { status = "disabled"; };
+
+/* Enable only the documented touch bus for a chip-ID read. The incompatible
+ * generic Goodix driver remains unbound; no firmware/configuration is sent. */
+&i2c13 {
+	status = "okay";
+	clock-frequency = <100000>;
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+/* GT7382 VCC/IO rails are not represented by a native kernel touchscreen
+ * device (the diagnostic module is instantiated from initramfs), so
+ * regulator-boot-on alone is not enough: the regulator core would turn both
+ * rails off during late init and the I2C controller would then time out.
+ * Keep the two documented MRR-W29 touch rails on for the whole Linux boot. */
+&vreg_l13a_3p0 {
+	regulator-boot-on;
+	regulator-always-on;
+};
+&vreg_l1c_1p8 {
+	regulator-boot-on;
+	regulator-always-on;
+};
+
+/* CPUfreq's ICC provider is intentionally disabled in this diagnostic board.
+ * Without DT OPPs the existing driver reads the firmware-programmed hardware
+ * LUT, including its voltages, and uses its supported non-ICC path. Preserve
+ * firmware interconnect votes; default governor is powersave for this test.
+ * This does not implement interconnect scaling or system suspend. */
+&cpu0 { /delete-property/ interconnects; /delete-property/ operating-points-v2; };
+&cpu1 { /delete-property/ interconnects; /delete-property/ operating-points-v2; };
+&cpu2 { /delete-property/ interconnects; /delete-property/ operating-points-v2; };
+&cpu3 { /delete-property/ interconnects; /delete-property/ operating-points-v2; };
+&cpu4 { /delete-property/ interconnects; /delete-property/ operating-points-v2; };
+&cpu5 { /delete-property/ interconnects; /delete-property/ operating-points-v2; };
+&cpu6 { /delete-property/ interconnects; /delete-property/ operating-points-v2; };
+&cpu7 { /delete-property/ interconnects; /delete-property/ operating-points-v2; };
+
+/* Read the existing PM8150B fuel-gauge state without enabling the unported
+ * charging path or depending on a charger device that is deliberately off. */
+&pm8150b_fg {
+	/delete-property/ power-supplies;
+	io-channels = <&pm8150b_adc ADC5_BAT_THERM_30K_PU>;
+	io-channel-names = "batt_therm";
+};
+
+/* Huawei MRR/common/huawei_charger.dtsi selects ADC_BAT_THERM_PU1
+ * (0x2a). pm8150b.dtsi selects LUT 1; this is not a generic 100K NTC. */
+&pm8150b_adc {
+	status = "okay";
+	channel@2a {
+		reg = <ADC5_BAT_THERM_30K_PU>;
+		label = "mrr_batt_therm_30k";
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		qcom,pre-scaling = <1 1>;
+		qcom,lut-index = <1>;
+		huawei,mrr-w29-battery-thermistor;
+	};
+};

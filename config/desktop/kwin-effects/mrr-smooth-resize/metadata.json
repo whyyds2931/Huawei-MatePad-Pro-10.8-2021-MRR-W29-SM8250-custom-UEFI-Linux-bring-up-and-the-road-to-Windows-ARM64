@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "KWin/Effect",
+  "KPlugin": {
+    "Id": "mrr-smooth-resize",
+    "Name": "Firefox responsive resize",
+    "Description": "Follow interactive resize geometry while Firefox prepares new buffers",
+    "License": "MIT",
+    "Category": "Appearance",
+    "EnabledByDefault": false
+  },
+  "X-Plasma-API": "javascript",
+  "X-KDE-Ordering": 65
+}

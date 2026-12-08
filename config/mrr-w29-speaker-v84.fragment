@@ -1,0 +1,2 @@
+# Speaker bring-up: four Huawei MRR-W29 PID-1852 SmartPA codecs.
+CONFIG_SND_SOC_AW882XX=y

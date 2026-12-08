@@ -1,0 +1,2 @@
+root=/home/whyyds/mrr-gpu-userspace
+for p in usr/sbin/NetworkManager usr/bin/nmcli usr/bin/nmtui usr/bin/blueman-manager usr/sbin/bluetoothd usr/bin/pactl usr/lib/libpulse.so.0 usr/lib/libpulse-mainloop-glib.so.0 usr/lib/polkit-1/polkitd; do ls -lh "$root/$p" 2>/dev/null || true; done

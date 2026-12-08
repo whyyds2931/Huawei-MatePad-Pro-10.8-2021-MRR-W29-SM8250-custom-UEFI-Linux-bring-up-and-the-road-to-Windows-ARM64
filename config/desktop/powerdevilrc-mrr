@@ -1,0 +1,57 @@
+# MRR-W29 bring-up: Plasma 6 PowerDevil policy (verified 2026-11-26).
+#
+# Plasma 6 reads ~/.config/powerdevilrc.  The older
+# powermanagementprofilesrc is only a migration source: once PowerDevil writes
+# MigratedProfilesToPlasma6=powerdevilrc it ignores the old file entirely, so
+# installing only the old format leaves the stock profile in charge.
+#
+# Stock profile = auto suspend after 10 min.  s2idle on this board takes the
+# USB gadget serial and xHCI devices down, so a self-suspended tablet can only
+# be recovered with a physical power press; that is the "serial went away"
+# failure this file prevents.  Sleep targets are additionally masked by
+# scripts/build-arch-rootfs.sh, but the policy must not ask for suspend in the
+# first place: mask alone leaves failed unit noise and depends on ordering.
+#
+# Display-off stays enabled (DPMS only, serial unaffected).  Lock is left to
+# kscreenlockerrc, which keeps Autolock=false until the lock-screen OSK is
+# proven; see docs/lockscreen-regression-20261126.md.
+
+[AC][Display]
+DimDisplayWhenIdle=false
+LockBeforeTurnOffDisplay=true
+TurnOffDisplayIdleTimeoutSec=120
+TurnOffDisplayWhenIdle=true
+
+[AC][SuspendAndShutdown]
+AutoSuspendAction=0
+AutoSuspendIdleTimeoutSec=0
+LidAction=0
+PowerButtonAction=128
+PowerDownAction=0
+
+[Battery][Display]
+DimDisplayWhenIdle=false
+LockBeforeTurnOffDisplay=true
+TurnOffDisplayIdleTimeoutSec=120
+TurnOffDisplayWhenIdle=true
+
+[Battery][SuspendAndShutdown]
+AutoSuspendAction=0
+AutoSuspendIdleTimeoutSec=0
+LidAction=0
+PowerButtonAction=128
+PowerDownAction=0
+
+[LowBattery][Display]
+DimDisplayWhenIdle=false
+LockBeforeTurnOffDisplay=true
+TurnOffDisplayIdleTimeoutSec=120
+TurnOffDisplayWhenIdle=true
+UseProfileSpecificDisplayBrightness=false
+
+[LowBattery][SuspendAndShutdown]
+AutoSuspendAction=0
+AutoSuspendIdleTimeoutSec=0
+LidAction=0
+PowerButtonAction=128
+PowerDownAction=0

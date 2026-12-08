@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* v84 speaker follow-up: keep the verified WCD938x capture graph and restore
+ * the four PID-1852 SmartPA playback devices. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-capture-v71-pd.dts"
+
+&sound {
+	/* The capture profile deleted the playback node. Recreate the tested
+	 * TERTIARY_TDM_RX_0 SmartPA backend from the full MRR profile. */
+	audio-routing =
+		"Tertiary TDM0 Playback", "MultiMedia1 Playback";
+
+	speaker-dai-link {
+		link-name = "Tertiary TDM0 Playback";
+		no-pcm;
+
+		cpu {
+			sound-dai = <&q6afedai TERTIARY_TDM_RX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&aw1852_0>, <&aw1852_1>,
+				<&aw1852_2>, <&aw1852_3>;
+		};
+	};
+};
+
+&aw1852_0 { status = "okay"; };
+&aw1852_1 { status = "okay"; };
+&aw1852_2 { status = "okay"; };
+&aw1852_3 { status = "okay"; };

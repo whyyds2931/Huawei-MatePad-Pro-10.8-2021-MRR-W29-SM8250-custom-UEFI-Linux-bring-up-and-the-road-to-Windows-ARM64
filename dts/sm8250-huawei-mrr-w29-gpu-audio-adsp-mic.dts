@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* WCD938x microphone test with ADSP only; SLPI/CDSP stay disabled. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-mic.dts"
+
+&slpi { status = "disabled"; };
+&cdsp { status = "disabled"; };

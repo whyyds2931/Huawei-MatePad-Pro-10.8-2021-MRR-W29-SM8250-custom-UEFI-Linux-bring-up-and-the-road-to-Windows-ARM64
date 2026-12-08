@@ -1,0 +1,25 @@
+[Unit]
+Description=MRR: assert ownership of the desktop user's files
+# The image is assembled inside an unprivileged user namespace that maps only
+# uid 0 (unshare -r --map-root-user).  Nothing during the build can create a
+# uid-1001 file: every chown in the build script fails with EINVAL, which is
+# why the Nov 20 desktop image booted with /home/mrr owned by root and the
+# autologin session died on chdir() EACCES.  Ownership is therefore asserted
+# here, once, on the real filesystem before the session starts.
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-user-sessions.service getty@tty1.service graphical.target
+ConditionPathExists=/home/mrr
+# Skip when the tree is already consistent, so steady-state boots cost nothing.
+ExecCondition=/bin/sh -c 'test "$(stat -c %u /home/mrr)" != 1001'
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# -R on /home/mrr only: the tablet has no other local users.  The two evidence
+# directories must stay writable by mrr for mrr-weston --gate.
+ExecStart=/bin/sh -c 'chown -R 1001:1001 /home/mrr; chmod 0700 /home/mrr; for d in /var/lib/mrr /var/log/mrr; do [ -d "$d" ] && chown -R 1001:1001 "$d" && chmod 0750 "$d"; done; true'
+ExecStartPost=/bin/sh -c 'stat -c "%U:%G %a %n" /home/mrr /home/mrr/.config'
+
+[Install]
+WantedBy=multi-user.target

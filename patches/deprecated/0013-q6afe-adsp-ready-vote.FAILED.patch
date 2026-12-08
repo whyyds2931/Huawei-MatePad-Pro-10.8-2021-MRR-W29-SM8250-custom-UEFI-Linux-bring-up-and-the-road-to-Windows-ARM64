@@ -1,0 +1,133 @@
+# FAILED - DO NOT REUSE AS-IS (archived 2026-11-15)
+#
+# v69a (this patch + v60 audio-disabled DT) and v69b (this patch + v57 capture DT)
+# both produced an early boot RCU stall (`rcu_preempt detected stalls`,
+# `RCU GP kthread starved`) at ~21.5s on real hardware. v57 kernel + v57 DT
+# without this patch booted fine. So this patch is the variable that broke boot.
+#
+# Root cause candidate inside this design (not in the diff logic per se):
+# q6afe_probe() calls q6core_is_adsp_ready(), whose retry loop
+# (sound/soc/qcom/qdsp6/q6core.c:304-318) spins with NO sleep and NO
+# cond_resched() whenever __q6core_is_adsp_ready() fails fast, i.e. when
+# apr_send_pkt() returns an error because the ADSP/APR service is not up yet.
+# That is a 3 second (ADSP_STATE_READY_TIMEOUT_MS) hard spin per attempt,
+# repeated on every deferred-probe retry, all while holding g_core->lock.
+#
+# The response-handling half of this diff (0x100f4/0x100f6/0x100f5 cases and
+# client_handle parsing) is still considered correct and worth keeping; only the
+# probe-time readiness gate has to be redesigned (e.g. driven by q6core's own
+# probe/state callback, or a loop with msleep()/cond_resched() and a short
+# budget attempted only after ADSP remoteproc reports running).
+#
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+index 40237267f..8cc3b6aed 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -379,6 +379,7 @@ struct q6afe {
+ 	struct q6core_svc_api_info ainfo;
+ 	struct mutex lock;
+ 	struct aprv2_ibasic_rsp_result_t result;
++	uint32_t vote_client_handle;
+ 	wait_queue_head_t wait;
+ 	struct list_head port_list;
+ 	spinlock_t port_list_lock;
+@@ -969,8 +970,19 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 	const struct apr_hdr *hdr = &data->hdr;
+ 	struct q6afe_port *port;
+ 
+-	if (!data->payload_size)
++	if (!data->payload_size) {
++		/*
++		 * A vote rejection may arrive as a dedicated response with an
++		 * empty payload.  Do not leave the waiter to run into the
++		 * 3 s timeout; report it as a failure right away.
++		 */
++		if (hdr->opcode == AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST) {
++			afe->result.opcode = hdr->opcode;
++			afe->result.status = 1;
++			wake_up(&afe->wait);
++		}
+ 		return 0;
++	}
+ 
+ 	res = data->payload;
+ 	switch (hdr->opcode) {
+@@ -994,6 +1006,20 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 				wake_up(&afe->wait);
+ 			}
+ 			break;
++		case AFE_CMD_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
++		case AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST:
++			/*
++			 * The DSP reports LPASS hw vote/devote failures through
++			 * the basic response, not the dedicated vote response.
++			 * Normalize the opcode to the expected response opcode
++			 * so afe_apr_send_pkt() wakes up immediately with the
++			 * real firmware status instead of timing out.
++			 */
++			afe->result.opcode =
++				AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST;
++			afe->result.status = res->status;
++			wake_up(&afe->wait);
++			break;
+ 		default:
+ 			dev_err(afe->dev, "Unknown cmd 0x%x\n",	res->opcode);
+ 			break;
+@@ -1001,8 +1027,16 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 	}
+ 		break;
+ 	case AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
++		/*
++		 * Per the downstream driver the payload carries only the
++		 * client handle; there is no status word.  A rejection is
++		 * reported through APR_BASIC_RSP_RESULT instead.
++		 */
+ 		afe->result.opcode = hdr->opcode;
+-		afe->result.status = res->status;
++		afe->result.status = 0;
++		if (data->payload_size >= sizeof(uint32_t))
++			afe->vote_client_handle =
++				*((const uint32_t *)data->payload);
+ 		wake_up(&afe->wait);
+ 		break;
+ 	default:
+@@ -1880,6 +1914,10 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 	if (!p)
+ 		return -ENOMEM;
+ 
++	if (!client_handle)
++		return -EINVAL;
++	*client_handle = 0;
++
+ 	pkt = p;
+ 	vote_cfg = p + APR_HDR_SIZE;
+ 
+@@ -1897,6 +1935,8 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 
+ 	ret = afe_apr_send_pkt(afe, pkt, NULL,
+ 			       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST);
++	if (!ret)
++		*client_handle = afe->vote_client_handle;
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE failed to vote (%d)\n", hw_block_id);
+ 
+@@ -1923,6 +1963,19 @@ static int q6afe_probe(struct apr_device *adev)
+ 
+ 	dev_set_drvdata(dev, afe);
+ 
++	/*
++	 * The AFE APR service can appear before the ADSP audio image has
++	 * finished booting.  Commands sent in that window (notably the
++	 * LPASS hw votes from the codec macro drivers) are never
++	 * answered and each one stalls the probe for the full 3 s APR
++	 * timeout.  Wait for the ADSP to report ready via q6core and
++	 * re-probe later if it is not up yet.
++	 */
++	if (!q6core_is_adsp_ready()) {
++		dev_warn(dev, "ADSP audio service not ready; deferring q6afe probe\n");
++		return -EPROBE_DEFER;
++	}
++
+ 	return devm_of_platform_populate(dev);
+ }
+ 

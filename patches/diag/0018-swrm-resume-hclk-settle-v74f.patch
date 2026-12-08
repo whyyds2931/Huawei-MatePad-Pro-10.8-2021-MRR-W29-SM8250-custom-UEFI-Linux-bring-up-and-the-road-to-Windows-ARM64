@@ -1,0 +1,21 @@
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+index 3d8f5a81e..98481c1b3 100644
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1713,6 +1713,16 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
+ 
+ 	clk_prepare_enable(ctrl->hclk);
+ 
++	/*
++	 * DIAG(v74f/T-1): let the interface clock settle before the
++	 * self-clearing CLK_START pulse.  Suspend gates hclk on every cycle
++	 * (clk_disable_unprepare() below), so resume issues the pulse on a
++	 * domain that was just un-gated.  Without settling, the pulse is
++	 * silently dropped on some resumes and the frame generator never
++	 * starts, even though every register still holds its value.
++	 */
++	usleep_range(1000, 1100);
++
+ 	if (ctrl->clock_stop_not_supported) {
+ 		reinit_completion(&ctrl->enumeration);
+ 		ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);

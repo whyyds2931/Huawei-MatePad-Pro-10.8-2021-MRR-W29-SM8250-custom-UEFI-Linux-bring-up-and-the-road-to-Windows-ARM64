@@ -1,0 +1,41 @@
+#!/bin/sh
+log=/run/mrr-sensors.log
+root=/usr/share/qcom/sm8250/huawei/mrr-w29
+i=0
+ready=0
+while [ "$i" -lt 60 ]; do
+    for rp in /sys/class/remoteproc/remoteproc*; do
+        [ -r "$rp/name" ] || continue
+        if [ "$(cat "$rp/name" 2>/dev/null)" = slpi ] &&
+           [ "$(cat "$rp/state" 2>/dev/null)" = running ]; then
+            ready=1
+            break
+        fi
+    done
+    [ "$ready" -eq 1 ] && break
+    i=$((i + 1))
+    sleep 1
+done
+echo "mrr-sensors: slpi_ready=$ready" >> "$log"
+
+# Current consolidated kernels have FASTRPC built in.  Older rootfs revisions
+# carried an external copy; loading it again only produces "already loaded"
+# errors.  Keep the fallback for genuinely modular kernels.
+if [ ! -d /sys/module/fastrpc ]; then
+    modprobe fastrpc 2>/dev/null ||
+        insmod /lib/modules/$(uname -r)/extra/fastrpc.ko 2>/dev/null || true
+fi
+
+j=0
+while [ ! -e /dev/fastrpc-sdsp ] && [ "$j" -lt 30 ]; do
+    sleep 1
+    j=$((j + 1))
+done
+echo "mrr-sensors: fastrpc_sdsp=$([ -e /dev/fastrpc-sdsp ] && echo 1 || echo 0) wait=${j}s" >> "$log"
+if [ -x /usr/local/bin/hexagonrpcd ] && [ -e /dev/fastrpc-sdsp ]; then
+    /usr/local/bin/hexagonrpcd -f /dev/fastrpc-sdsp -s -R "$root" >> /run/mrr-hexagonrpcd.log 2>&1 &
+    echo "mrr-sensors: hexagonrpcd started" >> "$log"
+else
+    echo "mrr-sensors: missing hexagonrpcd or /dev/fastrpc-sdsp" >> "$log"
+fi
+exec /usr/local/bin/mrr-ssc-gravity >> "$log" 2>&1

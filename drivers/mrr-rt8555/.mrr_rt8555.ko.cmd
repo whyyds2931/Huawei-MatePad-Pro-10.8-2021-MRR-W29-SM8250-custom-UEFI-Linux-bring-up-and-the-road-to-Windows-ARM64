@@ -1,0 +1,1 @@
+savedcmd_mrr_rt8555.ko := aarch64-linux-gnu-ld -r -EL  -maarch64elf -z noexecstack --build-id=sha1  -T /mnt/h/matepad-linux/out/kernel-v90-primary/scripts/module.lds -o mrr_rt8555.ko mrr_rt8555.o mrr_rt8555.mod.o .module-common.o

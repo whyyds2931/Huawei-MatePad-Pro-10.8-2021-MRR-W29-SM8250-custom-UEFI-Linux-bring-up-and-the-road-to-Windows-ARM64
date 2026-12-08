@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * MRR-W29 gravity-v1.
+ *
+ * This profile is deliberately layered on the validated v102-equivalent
+ * Primary-TDM/microphone tree.  The only functional additions are the SLPI
+ * IPCRTR transport and the stock SSC sensor declaration; audio nodes are
+ * inherited verbatim and are not redefined here.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-capture-primary-speaker-v91.dts"
+
+/* Stock W29 exposes SEE/SSC through the SLPI IPCRTR glink channel. */
+&slpi {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/slpi.mdt";
+	glink-edge {
+		qcom,slpi_qrtr {
+			qcom,net-id = <2>;
+			qcom,glink-channels = "IPCRTR";
+			qcom,low-latency;
+			qcom,intents = <0x800 0x05 0x2000 0x03 0x4400 0x02>;
+		};
+	};
+};
+
+/* Compatibility declaration from the stock Kona tree.  The Linux client is
+ * userspace (mrr-ssc-gravity), so this node is informational and does not
+ * claim that a kernel SSC sensor driver exists. */
+&{/} {
+	qcom,msm-ssc-sensors {
+		compatible = "qcom,msm-ssc-sensors";
+		status = "okay";
+		qcom,firmware-name = "slpi";
+	};
+};

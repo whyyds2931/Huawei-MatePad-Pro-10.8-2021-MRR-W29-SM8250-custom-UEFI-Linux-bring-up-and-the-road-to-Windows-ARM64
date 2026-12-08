@@ -1,0 +1,75 @@
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+index 40237267f..9c48804da 100644
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -379,6 +379,7 @@ struct q6afe {
+ 	struct q6core_svc_api_info ainfo;
+ 	struct mutex lock;
+ 	struct aprv2_ibasic_rsp_result_t result;
++	uint32_t vote_result;
+ 	wait_queue_head_t wait;
+ 	struct list_head port_list;
+ 	spinlock_t port_list_lock;
+@@ -968,13 +969,14 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 	const struct aprv2_ibasic_rsp_result_t *res;
+ 	const struct apr_hdr *hdr = &data->hdr;
+ 	struct q6afe_port *port;
++	uint32_t *vote_res;
+ 
+ 	if (!data->payload_size)
+ 		return 0;
+ 
+-	res = data->payload;
+ 	switch (hdr->opcode) {
+ 	case APR_BASIC_RSP_RESULT: {
++		res = data->payload;
+ 		if (res->status) {
+ 			dev_err(afe->dev, "cmd = 0x%x returned error = 0x%x\n",
+ 				res->opcode, res->status);
+@@ -1001,8 +1003,24 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
+ 	}
+ 		break;
+ 	case AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
++		vote_res = data->payload;
+ 		afe->result.opcode = hdr->opcode;
+-		afe->result.status = res->status;
++		/*
++		 * A successful vote is answered with one single u32, the client
++		 * handle that has to be used for the matching unvote.  It is
++		 * not an aprv2_ibasic_rsp_result_t, so reading res->status here
++		 * would be an out of bounds read.
++		 */
++		if (data->payload_size < sizeof(*vote_res)) {
++			dev_err(afe->dev,
++				"vote response too short (%d bytes)\n",
++				data->payload_size);
++			afe->vote_result = 0;
++			afe->result.status = 1;
++		} else {
++			memcpy(&afe->vote_result, vote_res, sizeof(*vote_res));
++			afe->result.status = 0;
++		}
+ 		wake_up(&afe->wait);
+ 		break;
+ 	default:
+@@ -1880,6 +1898,11 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 	if (!p)
+ 		return -ENOMEM;
+ 
++	if (!client_handle)
++		return -EINVAL;
++
++	*client_handle = 0;
++
+ 	pkt = p;
+ 	vote_cfg = p + APR_HDR_SIZE;
+ 
+@@ -1899,6 +1922,8 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
+ 			       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST);
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE failed to vote (%d)\n", hw_block_id);
++	else
++		*client_handle = afe->vote_result;
+ 
+ 	return ret;
+ }

@@ -1,0 +1,7 @@
+# MRR-W29 bring-up: no automatic screen lock.
+# The greeter/lock screen password field needs a working OSK first; locking
+# a tablet whose only keyboard is virtual can lock the user out of the
+# session (serial stays as recovery).  Re-enable after OSK is validated.
+[Daemon]
+Autolock=false
+LockOnResume=false

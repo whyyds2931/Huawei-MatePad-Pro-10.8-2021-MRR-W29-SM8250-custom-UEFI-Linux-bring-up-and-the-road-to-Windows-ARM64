@@ -1,0 +1,70 @@
+#!/bin/sh
+# MRR-W29 Arch: load the QCA6390 radio closure and the AW88262 SmartPA codec.
+#
+# The stable-v2 kernel has WiFi/BT/audio Q6 drivers as modules that live in
+# the initramfs, which is gone after switch_root into Arch.  This script
+# insmods the vermagic-matched closure pushed to /usr/lib/mrr-modules.
+# Firmware (MRR board-2.bin, aw882xx_acf.bin, qca/*) is in /usr/lib/firmware.
+set -eu
+M=/usr/lib/mrr-modules/stable-v2
+load() {
+    name=$1
+    mod=${name%.ko}
+    mod=$(printf '%s' "$mod" | tr '-' '_')
+    [ -d "/sys/module/$mod" ] || insmod "$M/$name"
+}
+
+# --- QCA6390 radio closure (order matters: providers before consumers) ---
+load libarc4.ko
+load ecc.ko
+load kpp.ko
+load ecdh_generic.ko
+load rfkill.ko
+load rfkill-gpio.ko
+load pwrseq-qcom-wcn.ko
+load bluetooth.ko
+load btbcm.ko
+load btqca.ko
+load hci_uart.ko
+load rfcomm.ko
+load bnep.ko
+load hidp.ko
+load phy-qcom-qmp-pcie.ko
+load mhi.ko
+load mhi_pci_generic.ko
+load qrtr-mhi.ko
+load pci-pwrctrl-pwrseq.ko
+load cfg80211.ko
+load mac80211.ko
+load ath.ko
+load ath11k.ko
+load ath11k_pci.ko
+
+# --- AW88262 SmartPA (PID1852 port, rebuilt for the running kernel) ---
+# The Q6 audio stack and the machine driver are built-in; only the SmartPA
+# codec is out-of-tree.  Without it PRIMARY_TDM_RX_0 AFE port start fails
+# with -22 and the speakers stay silent.
+# Stable-v2 builds the AW882xx driver into the kernel.  Older candidates used
+# an out-of-tree copy, so keep the fallback, but do not insmod it when the
+# built-in driver has already registered its I2C binding.
+if [ -f /usr/lib/mrr-modules/snd-soc-aw882xx.ko ] \
+   && [ ! -d /sys/module/snd_soc_aw882xx ] \
+   && [ ! -e /sys/bus/i2c/drivers/aw882xx_smartpa ]; then
+    insmod /usr/lib/mrr-modules/snd-soc-aw882xx.ko || true
+fi
+
+# --- SPDIF dummy codec: the card cannot register without it ---
+# The sound node carries a "Slimbus7 Playback" link for QCA6390 A2DP offload
+# whose codec is `linux,spdif-dit`.  CONFIG_SND_SOC_SPDIF=m, and ASoC treats a
+# missing codec DAI as a permanent -EPROBE_DEFER for the whole card, so without
+# this module the speakers, headset and microphones all disappear together
+# ("--- no soundcards ---", "Slimbus7 Playback: codec dai not found").
+if [ -f /usr/lib/mrr-modules/snd-soc-spdif-tx.ko ] && [ ! -d /sys/module/snd_soc_spdif_tx ]; then
+    insmod /usr/lib/mrr-modules/snd-soc-spdif-tx.ko || true
+fi
+
+# NetworkManager may have started before wlan0 existed.
+if command -v nmcli >/dev/null 2>&1 && [ -e /sys/class/net/wlan0 ]; then
+    nmcli device set wlan0 managed yes 2>/dev/null || true
+fi
+echo 'mrr radio+audio modules loaded'

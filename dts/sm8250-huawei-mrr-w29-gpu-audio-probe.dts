@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * MRR-W29 audio remoteproc probe.
+ *
+ * Keep the ADSP/SLPI/CDSP firmware nodes from the microphone profile, but
+ * leave the ASoC machine and SoundWire codecs disabled.  v43 reached the
+ * kernel but timed out in q6afe while probing the WCD graph; this profile
+ * separates remoteproc handover from the codec clock/AFE path.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-mic.dts"
+
+&sound { status = "disabled"; };
+/* v43 showed that the SLPI handover at 0x05c00000 is already owned by the
+ * boot firmware. Keep only ADSP enabled for this isolated probe. */
+&slpi { status = "disabled"; };
+&cdsp { status = "disabled"; };
+&wcd938x { status = "disabled"; };
+&swr1 { status = "disabled"; };
+&swr2 { status = "disabled"; };
+&rxmacro { status = "disabled"; };
+&txmacro { status = "disabled"; };
+&vamacro { status = "disabled"; };

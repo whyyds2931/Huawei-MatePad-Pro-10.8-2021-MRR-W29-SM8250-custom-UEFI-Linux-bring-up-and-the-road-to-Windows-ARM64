@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/dts-v1/;
+#include "sm8250-huawei-mrr-w29-bringup.dts"
+
+/* Retain the hardware-tested v25 GPU configuration, but use fbdev desktop. */
+&gpu { status = "okay"; };
+&gmu { status = "okay"; };
+&gpu_zap_shader {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/a650_zap.mdt";
+};
+
+/* Stock CNSS: GPIO20 WLAN, GPIO21 BT; S6A=.95V, S5A=1.9V, S8C=1.35V. */
+&{/qca6390-pmu} {
+	status = "okay";
+	/delete-property/ vddasd-supply;
+	vddrfa0p95-supply = <&vreg_s6a_0p95>;
+};
+&pcie0 {
+	status = "okay";
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};
+&pcie0_phy { status = "okay"; };
+&pcieport0 {
+	status = "okay";
+	wifi@0 {
+		qcom,calibration-variant = "Huawei_MRR-W29";
+	};
+};
+&uart6 {
+	bluetooth {
+		status = "okay";
+		firmware-name = "mrr_htnv20.bin";
+	};
+};
+
+/* Stage only the matching stock ADSP. Speaker identities/calibration are
+ * unresolved; keep sound, speaker buses, SoundWire and codecs disabled. */
+&adsp {
+	status = "okay";
+	firmware-name = "qcom/sm8250/huawei/mrr-w29/adsp.mdt";
+};
+
+/* Expose the documented SmartPA bus for targeted, read-only identification.
+ * All inherited amplifier nodes remain disabled; no reset GPIO is driven. */
+&i2c3 {
+	status = "okay";
+	/delete-property/ interconnects;
+	/delete-property/ interconnect-names;
+};

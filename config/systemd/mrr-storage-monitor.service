@@ -1,0 +1,11 @@
+[Unit]
+Description=Check shared storage and queue next-boot root growth
+After=local-fs.target
+ConditionPathIsMountPoint=/run/mrr-storage/userdata
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/mrr-storage-monitor
+PrivateNetwork=yes
+UMask=0077
+

@@ -18,6 +18,23 @@
 
 #include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios.dts"
 
+/ {
+	/* Front-camera MCLK2 bring-up node: a real CCF consumer for
+	 * CAM_CC_MCLK2_CLK, so the RCG/PLL path is prepared and enabled
+	 * instead of poking the branch gate by MMIO.
+	 */
+	front_mclk: front-mclk {
+		compatible = "mrr,front-mclk";
+		clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		clock-frequency = <24000000>;
+		power-domains = <&camcc TITAN_TOP_GDSC>;
+		vio-supply = <&vreg_l5c_1p8>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&mclk2_active>;
+		status = "okay";
+	};
+};
+
 &camcc { status = "okay"; };
 &camss {
 	status = "okay";
@@ -30,5 +47,49 @@
 	/delete-property/ interconnect-names;
 };
 &cci0 { status = "okay"; };
+&cci1 { status = "okay"; };
+
+/* The front module sits on a long flex; drop CCI1 master0 from 1 MHz to
+ * 400 kHz to rule out rise-time / pull-up margin before touching hardware.
+ */
+&cci1_i2c0 { clock-frequency = <400000>; };
+&cci1_i2c1 { clock-frequency = <400000>; };
+
+&camss {
+	ports {
+		port@2 {
+			csiphy2_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&camera_hi846_ep>;
+			};
+		};
+	};
+};
+
+&cci1_i2c0 {
+	camera_front: camera@20 {
+		compatible = "hynix,hi846";
+		reg = <0x20>;
+
+		clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		clock-frequency = <24000000>;
+
+		reset-gpios = <&tlmm 78 GPIO_ACTIVE_LOW>;
+
+		orientation = <2>; /* Front facing */
+		rotation = <270>;
+
+		port {
+			camera_hi846_ep: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
+				link-frequencies = /bits/ 64 <80000000 200000000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
+};
 &camera_wide_vana { status = "okay"; };
 

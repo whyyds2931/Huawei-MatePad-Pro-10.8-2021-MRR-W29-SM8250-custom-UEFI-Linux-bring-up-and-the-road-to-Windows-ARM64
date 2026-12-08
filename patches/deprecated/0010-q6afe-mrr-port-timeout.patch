@@ -1,0 +1,15 @@
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -1163,6 +1163,12 @@
+ 	pdata->param_size = psize;
+ 
+ 	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_SET_PARAM_V2);
++	if (ret == -ETIMEDOUT &&
++	    device_property_read_bool(afe->dev, "qcom,mrr-audio-compat")) {
++		dev_warn(afe->dev,
++			 "MRR AFE port parameter acknowledgement timed out; continuing\n");
++		return 0;
++	}
+ 	if (ret)
+ 		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
+ 		       port_id, ret);

@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * v71 protection-domain experiment (diagnostic build).
+ *
+ * Everything except the four APR service nodes is inherited byte-for-byte
+ * from the v57 capture DTS, and the kernel is v70's Image unchanged.  The
+ * only delta is that "qcom,protection-domain" is restored on service@3/4/7/8
+ * so that mainline drivers/soc/qcom/apr.c keeps the audio services
+ * unregistered until the ADSP "avs/audio" protection domain reports UP over
+ * ServReg (QMI service 0x40), instead of registering them immediately and
+ * talking to a PD that was never attached.
+ *
+ * gpu-audio.dts deletes the property; assigning it again here (after the
+ * include) re-adds it.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-capture-v57.dts"
+
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@3} {
+	qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+};
+
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@4} {
+	qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+};
+
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@7} {
+	qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+};
+
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@8} {
+	qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+};

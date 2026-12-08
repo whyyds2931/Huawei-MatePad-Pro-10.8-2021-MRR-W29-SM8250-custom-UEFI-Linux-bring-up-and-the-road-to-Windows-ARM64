@@ -1,0 +1,15 @@
+# MRR-W29 system-wide KScreenLocker default (/etc/xdg/kscreenlockerrc).
+#
+# The per-user ~mrr/.config/kscreenlockerrc carries the same values, but the
+# device was observed rewriting that file to Autolock=true / Timeout=120 on
+# 2026-11-26 14:36 (no KCM was open; the 11-13 backup said Timeout=2, so this
+# was not a manual edit).  A system-level default keeps a fresh image from
+# booting into an autolock that the tablet cannot get out of: the lock screen
+# password field still has no proven on-screen keyboard, so a locked session
+# can only be recovered over the serial console.
+#
+# Autolock stays off until the lock-screen OSK is validated.  See
+# docs/lockscreen-regression-20261126.md and docs/session-vt-*.md.
+[Daemon]
+Autolock=false
+LockOnResume=false

@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/* v57 audio capture candidate: ADSP + WCD938x/SoundWire, no speaker probe. */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-adsp-mic.dts"
+
+/* Bind exactly one machine driver.  The generic sm8250 card is deliberately
+ * not used: its TDM/clock ABI is the source of the earlier AFE failures. */
+&sound {
+	compatible = "huawei,mrr-kona-snd";
+	status = "okay";
+	/* The capture-only graph is loaded by the module after the desktop starts.
+	 * The inherited generic graph contains a playback backend; remove it here
+	 * so RX macro/SmartPA probing cannot contaminate the microphone test. */
+	/delete-node/ wcd-playback-dai-link;
+};
+
+/* Make the LPASS pinctrl supplier explicit.  Without this, the SoundWire
+ * masters can remain deferred even though their GPIO states are present. */
+&lpass_tlmm {
+	status = "okay";
+};
+
+/* v43-v56 used this property only to make timeout patches ignore DSP errors.
+ * v57 does not use those patches, so remove the marker from the DT as well. */
+&{/soc@0/remoteproc@17300000/glink-edge/apr/service@4} {
+	/delete-property/ qcom,mrr-audio-compat;
+};

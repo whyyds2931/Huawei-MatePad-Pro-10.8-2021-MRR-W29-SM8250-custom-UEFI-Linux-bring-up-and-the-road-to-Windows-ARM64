@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/dts-v1/;
+#include "sm8250-huawei-mrr-w29-radios.dts"
+
+/* MRR stock boot DTB (out/preflash-v2/boot-fdt-1.dts) and Huawei
+ * kona.dtsi agree on these PIL carveouts. The inherited tablet template
+ * placed ADSP across the EFI PIL/HLOS boundary, causing -EBUSY at probe.
+ * Firmware is relocatable and spans 0x1d00000 bytes, exactly this region.
+ * Shrink SLPI too, otherwise the old reservation overlaps the ADSP region.
+ */
+/delete-node/ &slpi_mem;
+/delete-node/ &adsp_mem;
+/delete-node/ &spss_mem;
+/ {
+	reserved-memory {
+		slpi_mem: slpi@88c00000 {
+			reg = <0x0 0x88c00000 0x0 0x1500000>;
+			no-map;
+		};
+		adsp_mem: adsp@8a100000 {
+			reg = <0x0 0x8a100000 0x0 0x1d00000>;
+			no-map;
+		};
+		spss_mem: spss@8be00000 {
+			reg = <0x0 0x8be00000 0x0 0x100000>;
+			no-map;
+		};
+	};
+};
+
+/* The bus is enabled for ID reads only. These inherited AW88261 clients
+ * are guesses from another tablet, not a verified MRR amplifier identity.
+ */
+&aw88261_pl { status = "disabled"; };
+&aw88261_sr { status = "disabled"; };
+&aw88261_pr { status = "disabled"; };
+&aw88261_sl { status = "disabled"; };

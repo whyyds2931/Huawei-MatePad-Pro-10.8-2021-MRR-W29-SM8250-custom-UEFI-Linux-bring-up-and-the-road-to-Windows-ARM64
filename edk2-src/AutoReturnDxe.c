@@ -1,65 +1,23 @@
 /** @file
-  AutoReturnDxe —— mrr-w29（Huawei MatePad Pro 10.8 2021 / sm8250）自动收尾驱动。
+  MRR-W29 diagnostic UEFI return driver, layout v2.
 
-  目标：让 UEFI payload 在无人值守测试里总能自己回到 Android（0 按键 / 0 EDL）。
+  patch: ESP [0,64 MiB), STOCKB02! at 64 MiB followed by the complete
+  96 MiB stock boot partition (including AVB footer), framebuffer at
+  192 MiB, diagnostic block at 208 MiB. See scripts/pack_patch.py.
+  v1 STOCKBOOT payloads are intentionally rejected.
 
-  ★ 主路径 = ReadyToBoot 通知（gEfiEventReadyToBootGuid，EVT_NOTIFY_SIGNAL / TPL_CALLBACK）：
-    SimpleInit 真正 StartImage 内核之前会显式 EfiSignalEventReadyToBoot()
-    （GPLDrivers/Library/SimpleInit/src/linux-boot/uefi.c:71）；BDS 的 BmBoot 在启动每个
-    boot option 前也会 signal 一次（UefiBootManagerLib/BmBoot.c:1888）。此时**启动服务完全可用**，
-    依次做：
-      ① 截屏 dump 到 patch 偏移 128MB（4096B 头 + 像素，布局见下）；
-      ② 把 patch+8 起 24MB 原厂 boot 镜像写回 boot 分区（若之前已回写则跳过）；
-      ③ 取消 180s 定时器；
-      ④ 不调用 ResetSystem —— 之后由内核接管，这里回写只为"之后任何复位都回 Android"。
+  Only GPT name + expected absolute offset + partition bounds identify
+  a target. Before boot write, validate backup marker/header/footer.
+  Flush writes and compare the full source and destination byte for byte.
+  A failed restore must not trigger the timeout's automatic reset.
 
-    ★ 绝不在 ExitBootServices 通知里做存储 I/O —— 本驱动**不注册** ExitBootServices：
-    真机实测（照片）：内核 EFI stub 报 "Exit boot services failed" ⇒ 内核启动中止。
-    根因就是 EBS 通知里的 40MB 存储 I/O：即使回调自身不分配内存，UFS/SCSI 栈内部也会
-    分配/改变内存映射，让内核刚拿到的 MapKey 失效。ReadyToBoot 早于 StartImage，
-    此时做 I/O 不会碰内核的 EBS 窗口 ⇒ 内核 EBS 恢复正常。
+  Disk I/O is confined to driver entry, BlockIO/ReadyToBoot notifications
+  and the pre-ReadyToBoot timer, never ExitBootServices. These safeguards
+  require hardware testing; successful readback alone does not prove that
+  Android will start. There is no guarantee of recovery after power loss.
 
-  ★ 次路径 = 180 秒定时器（如果平台的 UEFI timer event 能派发的话）：
-    到期 → 截屏 dump → 回写原厂 boot → ResetSystem(EfiResetWarm)。
-    注意：本平台定时器事件仍可能不触发，所以它只是兜底，不是主路径。
-
-  另外在驱动入口、以及每个新 BlockIO 句柄出现时，都尽早把原厂 boot 回写掉
-  （这样即使后面挂死/手动断电，任何复位也都会引导回 Android）。
-
-  截屏 dump 落盘布局（保持既有布局）：patch 偏移 128MB（0x8000000）：
-    +0x0000 起 4096 字节：头 = "FBDUMP01" + width/height/stride/size（小端）
-    +0x1000 起 16,384,000 字节：像素（BGRA，1600x2560，stride 6400）
-
-  ★ 诊断块（patch 偏移 0x8FC0000 处 4KB，紧邻 dump 区之后、永不重叠）：
-    magic "AUTORTN1" + u32 版本 + u32 记录序号 + u32 记录条数 + u32 最近阶段 +
-    u32 最近时间戳 + u32 首时间戳 + u32 最近失败状态码 + u32 该失败对应阶段 +
-    u32 各阶段计数[16] + {u32 阶段, u32 时间戳} 时间线 ×499（见 AUTO_RETURN_DIAG_BLOCK）。
-    ⇒ 即使控制台看不到，事后从 EDL 读这一块（patch+0x8FC0000）就知道驱动有没有被派发、
-       跑到哪一步。阶段编号表见 AUTO_RETURN_DIAG_STAGE_* 宏；记录里 Stage 带 0x80000000
-       位 = 该阶段失败，错误码在 LastStatus。时间戳 = CNTVCT_EL0 低 32 位
-       （19.2MHz ⇒ 约 224 秒回绕，够覆盖 180 秒测试窗口）。
-       ★ 只能用虚拟计数器 CNTVCT_EL0：平台 DSC 选的是 ArmGenericTimerVirtCounterLib
-       （sm8250.dsc: USE_PHYSICAL_TIMER=FALSE），整个 FV 里 190+ 个模块没有第二个读
-       CNTPCT_EL0 的；而真机失败的 v2 正是唯一读它的版本（同版其余 83 个 FV 文件与能启动的
-       v1 逐字节相同）——见 docs/uefi-port-notes.md。
-    诊断块在驱动入口首次记录时整体初始化（覆盖上一次启动留下的内容）；
-    如果事后读到的内容与上一次完全相同，说明本次启动驱动根本没能写盘（多半没被派发，
-    或者从未看到磁盘）。诊断写盘最早发生在"驱动入口或第一次 BlockIO 通知时能定位 patch"之后；
-    在那之前所有阶段记录都缓冲在 RAM 里，一旦 patch 可见就整批落盘。
-
-  分区定位（AutoReturnLocatePartition）：
-    主方案：枚举 BlockIO 句柄 → 读各 LUN 的 GPT，按 UTF-16 表项名匹配 "patch" / "boot"，
-            并要求 GPT 推出的绝对字节偏移与设备实测值一致（候选 LBA 单位 4096 / 512 / BlockSize）；
-    回退：在实测绝对字节偏移处读一个块，校验内容 magic（patch="STOCKBOOT"、boot="ANDROID!"）。
-    两条路都必须通过介质/分区边界检查；写 boot 之前还会重新校验 patch 里的原厂镜像 magic。
-    定位结果（BlockIO 句柄 + 绝对偏移）会缓存；事件通知里优先用缓存，避免重复枚举 GPT。
-
-  调度位置：本驱动被放进平台 apriori 列表（BdsDxe 之前）——因为 SimpleInit 是 BDS 注册的
-  FV boot option，SimpleInit 一旦启动就不再回到 DXE 调度器，所以事件注册与回写必须早于 BdsDxe。
-  BlockIO 句柄可能到 BDS 的 EfiBootManagerConnectAll() 才出现，因此入口只做一次"尽力尝试"，
-  之后靠 BlockIO 协议通知（每个新句柄都会触发）继续尝试，直到回写成功。
-
-  Copyright (c) 2026, mrr-w29 porting project. SPDX-License-Identifier: BSD-2-Clause-Patent
+  Copyright (c) 2026, mrr-w29 porting project.
+  SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include <Uefi.h>
@@ -89,29 +47,29 @@
 #define AUTO_RETURN_BOOT_BYTE_OFFSET    0x0000000010706000ULL
 
 //
-// patch 前 8 字节是原厂镜像的标记，真实镜像（Android boot image）从 +8 开始。
-// 原厂 boot 真实内容 21.7MB，写回 24MB 足够覆盖（boot 分区 96MB，无虞）。
+// patch+64 MiB holds a 9-byte layout-v2 marker, then the full 96 MiB boot readback.
 //
-#define AUTO_RETURN_STOCK_MARKER        "STOCKBOOT"
-#define AUTO_RETURN_STOCK_MARKER_BYTES  9ULL   // "STOCKBOOT" 是 9 个字符！原为 8 导致 ANDROID! 校验读错位
-#define AUTO_RETURN_STOCK_IMAGE_BYTES   0x0000000001800000ULL
-// mrr-w29：ESP 现位于 patch 分区 0..32MB，原厂镜像 blob 挪到 patch+32MB
-#define AUTO_RETURN_STOCK_OFFSET        0x0000000002000000ULL
+#define AUTO_RETURN_STOCK_MARKER        "STOCKB02!"
+#define AUTO_RETURN_STOCK_MARKER_BYTES  9ULL   // sizeof("STOCKB02!") - 1; excludes the NUL
+#define AUTO_RETURN_STOCK_IMAGE_BYTES   0x0000000006000000ULL
+// mrr-w29：ESP 位于 patch 分区 0..64MB，原厂镜像 blob 挪到 patch+64MB。
+// 主线 arm64 Image 通常超过 32MiB，必须与 scripts/pack-esp.sh 保持一致。
+#define AUTO_RETURN_STOCK_OFFSET        0x0000000004000000ULL
 
 #define AUTO_RETURN_BOOT_MAGIC          "ANDROID!"
 
 //
-// 截屏 dump 落盘布局：patch + 128MB，头占一个 4K 块，像素紧随其后
+// 截屏 dump 落盘布局：patch + 192MB，头占一个 4K 块，像素紧随其后
 // （像素理论大小 0xFA0000 = 1600×2560×4；实际大小按 PCD 几何算）。
 //
-#define AUTO_RETURN_FB_DUMP_OFFSET      0x0000000008000000ULL
+#define AUTO_RETURN_FB_DUMP_OFFSET      0x000000000C000000ULL
 #define AUTO_RETURN_FB_HEADER_BYTES     0x1000ULL
 #define AUTO_RETURN_FB_MAGIC            "FBDUMP01"
 
 //
-// 诊断块：patch + 0x8FC0000（在 dump 区 0x8000000+0x1000+0xFA0000 = 0x8FA1000 之后）。
+// 诊断块：patch + 0xD000000（在 dump 区 0xC000000+0x1000+0xFA0000 = 0xCFA1000 之后）。
 //
-#define AUTO_RETURN_DIAG_OFFSET         0x0000000008FC0000ULL
+#define AUTO_RETURN_DIAG_OFFSET         0x000000000D000000ULL
 #define AUTO_RETURN_DIAG_BYTES          0x1000ULL
 #define AUTO_RETURN_DIAG_MAGIC          "AUTORTN1"
 #define AUTO_RETURN_DIAG_VERSION        1U
@@ -158,9 +116,9 @@
 #define AUTO_RETURN_LOG_CHARS           320
 
 //
-// patch 分区至少要能放下：原厂镜像回写源（+8 起 24MB，再多读一个块）、
-// 截屏 dump（128MB 处 4096 字节头 + 16,384,000 字节像素）以及诊断块（0x8FC0000 处 4KB）。
-// 诊断块偏移最大 ⇒ 以它为准（dump 结束于 0x8FA1000，诊断块结束于 0x8FC1000）。
+// patch 分区至少要能放下：原厂镜像回写源（+9 起 96MB，再多读一个块）、
+// 截屏 dump（192MB 处 4096 字节头 + 16,384,000 字节像素）以及诊断块（0xD000000 处 4KB）。
+// 诊断块偏移最大 ⇒ 以它为准（dump 结束于 0xCFA1000，诊断块结束于 0xD001000）。
 //
 #define AUTO_RETURN_PATCH_REQUIRED_BYTES  (AUTO_RETURN_DIAG_OFFSET + AUTO_RETURN_DIAG_BYTES)
 
@@ -198,7 +156,7 @@ typedef struct {
 
 STATIC_ASSERT (
   sizeof (AUTO_RETURN_DIAG_BLOCK) == AUTO_RETURN_DIAG_BYTES,
-  "诊断块必须是 4096 字节（patch+0x8FC0000 处一个块）"
+  "诊断块必须是 4096 字节（patch+0xD000000 处一个块）"
   );
 
 typedef struct {
@@ -234,6 +192,7 @@ STATIC BOOLEAN               mBootValid = FALSE;
 STATIC AUTO_RETURN_PARTITION mBoot;
 STATIC BOOLEAN               mStockBootRestored = FALSE;
 STATIC BOOLEAN               mStockBootRestoreRunning = FALSE;
+STATIC volatile BOOLEAN      mPermanentMenu = FALSE;
 STATIC BOOLEAN               mReadyToBoot = FALSE;
 STATIC BOOLEAN               mTimerFired = FALSE;
 STATIC BOOLEAN               mBlockIoSeen = FALSE;
@@ -268,6 +227,8 @@ AutoReturnLog (
   //
   Print (L"[AutoReturn] %s", Buffer);
 }
+
+#define MRR_PERMANENT_BOOT 1
 
 /**
   进入"可做长 IO"的 TPL：事件通知在 TPL_CALLBACK 运行，而 BlockIO 同步读写依赖
@@ -539,10 +500,9 @@ AutoReturnGptFindPartition (
 }
 
 /**
-  定位一个分区：先用 GPT 表项名 + 实测绝对偏移（主方案），再用实测偏移处的内容 magic（回退），
+  定位一个分区：仅使用 GPT 表项名 + 实测绝对偏移，
   最后用介质容量做边界检查。
 
-  @param  ProbeMagic  回退方案与内容校验用的 8 字节 magic（"STOCKBOOT" / "ANDROID!"）
   @param  RequiredBytes  该分区必须容纳的字节数（从 ByteOffset 起算）
 **/
 STATIC
@@ -551,7 +511,6 @@ AutoReturnLocatePartition (
   IN  CONST CHAR16           *Name,
   IN  UINT64                  ExpectedByteOffset,
   IN  UINT64                  RequiredBytes,
-  IN  CONST CHAR8            *ProbeMagic,
   OUT AUTO_RETURN_PARTITION  *Result
   )
 {
@@ -647,64 +606,13 @@ AutoReturnLocatePartition (
     return EFI_SUCCESS;
   }
 
-  //
-  // 第二遍：退化为实测绝对偏移处的内容 magic（仍要求介质容量足够）
-  //
-  AutoReturnLog (L"分区 %s：GPT 名匹配失败，尝试内容 magic 回退\n", Name);
-
-  for (Index = 0; Index < NoHandles; Index++) {
-    EFI_BLOCK_IO_PROTOCOL  *BlockIo;
-    EFI_BLOCK_IO_MEDIA     *Media;
-    UINT64                  MediaBytes;
-
-    Status = gBS->HandleProtocol (Handles[Index], &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo);
-    if (EFI_ERROR (Status) || (BlockIo == NULL) || (BlockIo->Media == NULL)) {
-      continue;
-    }
-
-    Media = BlockIo->Media;
-    if (Media->LogicalPartition ||
-        ((Media->BlockSize == 0) || ((AUTO_RETURN_BLOCK_BYTES % Media->BlockSize) != 0)))
-    {
-      continue;
-    }
-
-    MediaBytes = (Media->LastBlock + 1) * (UINT64)Media->BlockSize;
-    if (MediaBytes < (ExpectedByteOffset + RequiredBytes)) {
-      continue;
-    }
-
-    Status = AutoReturnReadBlocks (BlockIo, ExpectedByteOffset, AUTO_RETURN_BLOCK_BYTES, mChunkA);
-    if (EFI_ERROR (Status)) {
-      continue;
-    }
-
-    if (CompareMem (mChunkA, ProbeMagic, 8) != 0) {
-      continue;
-    }
-
-    Result->BlockIo   = BlockIo;
-    Result->SizeBytes = MediaBytes - ExpectedByteOffset;
-    Result->StartLba  = ExpectedByteOffset / Media->BlockSize;
-    Result->EndLba    = Media->LastBlock;
-    Result->LbaUnit   = Media->BlockSize;
-    Result->FromGpt   = FALSE;
-
-    AutoReturnLog (L"分区 %s：内容 magic 回退命中（0x%lx 处 = \"%a\"；BlockSize=%u LastBlock=0x%lx；"
-                   L"仅按介质容量做边界 0x%lx 字节）\n",
-                   Name, ExpectedByteOffset, ProbeMagic, Media->BlockSize, Media->LastBlock,
-                   Result->SizeBytes);
-    FreePool (Handles);
-    return EFI_SUCCESS;
-  }
-
   FreePool (Handles);
-  AutoReturnLog (L"分区 %s：两种方案都没定位到（期望偏移 0x%lx）\n", Name, ExpectedByteOffset);
+  AutoReturnLog (L"分区 %s：GPT 未定位到，拒绝猜测目标（期望偏移 0x%lx）\n", Name, ExpectedByteOffset);
   return EFI_NOT_FOUND;
 }
 
 /**
-  把当前 RAM 镜像里的诊断块整块写回 patch+0x8FC0000（patch 未定位到时静默跳过）。
+  把当前 RAM 镜像里的诊断块整块写回 patch+0xD000000（patch 未定位到时静默跳过）。
   本函数不分配内存，可在事件通知里安全调用。
 **/
 STATIC
@@ -731,7 +639,7 @@ AutoReturnDiagFlush (
 }
 
 /**
-  记录一个阶段：更新 RAM 镜像里的诊断块，并尽力整块写回 patch+0x8FC0000。
+  记录一个阶段：更新 RAM 镜像里的诊断块，并尽力整块写回 patch+0xD000000。
 
   这是"事后可读"的唯一通道：即使控制台看不到任何东西，读这一块就知道驱动跑到哪一步。
   本函数不分配内存；patch 还没定位到时记录只留在 RAM 里（之后任何一次 Flush 会整批写盘）。
@@ -814,7 +722,6 @@ AutoReturnGetPatch (
              L"patch",
              AUTO_RETURN_PATCH_BYTE_OFFSET,
              AUTO_RETURN_PATCH_REQUIRED_BYTES,
-             AUTO_RETURN_STOCK_MARKER,
              &mPatch
              );
   if (EFI_ERROR (Status)) {
@@ -823,7 +730,7 @@ AutoReturnGetPatch (
   }
 
   //
-  // 内容校验：patch+0 = "STOCKBOOT"，patch+8 = "ANDROID!"（原厂 boot 镜像）
+  // 内容校验：patch+64MiB = "STOCKB02!"，patch+64MiB+9 = "ANDROID!"（原厂 boot 镜像）
   //
   if (AutoReturnReadBlocks (mPatch.BlockIo, AUTO_RETURN_PATCH_BYTE_OFFSET + AUTO_RETURN_STOCK_OFFSET,
                             AUTO_RETURN_BLOCK_BYTES, mChunkA) != EFI_SUCCESS)
@@ -832,10 +739,10 @@ AutoReturnGetPatch (
     return EFI_DEVICE_ERROR;
   }
 
-  if ((CompareMem (mChunkA, AUTO_RETURN_STOCK_MARKER, 8) != 0) ||
+  if ((CompareMem (mChunkA, AUTO_RETURN_STOCK_MARKER, AUTO_RETURN_STOCK_MARKER_BYTES) != 0) ||
       (CompareMem (mChunkA + AUTO_RETURN_STOCK_MARKER_BYTES, AUTO_RETURN_BOOT_MAGIC, 8) != 0))
   {
-    AutoReturnLog (L"patch 内容校验失败（+0 应为 \"STOCKBOOT\"、+8 应为 \"ANDROID!\"），拒绝使用\n");
+    AutoReturnLog (L"patch 内容校验失败（v2 marker/header），拒绝使用\n");
     return EFI_VOLUME_CORRUPTED;
   }
 
@@ -875,7 +782,7 @@ AutoReturnGetBoot (
 
   Status = AutoReturnLocatePartition (L"boot", AUTO_RETURN_BOOT_BYTE_OFFSET,
                                       AUTO_RETURN_STOCK_IMAGE_BYTES,
-                                      AUTO_RETURN_BOOT_MAGIC, &mBoot);
+                                      &mBoot);
   if (EFI_ERROR (Status)) {
     AutoReturnDiagRecord (AUTO_RETURN_DIAG_STAGE_BOOT_FOUND, Status);
     return Status;
@@ -890,8 +797,8 @@ AutoReturnGetBoot (
 }
 
 /**
-  回写原厂 boot：patch+8 起 24MB → boot+0。
-  源偏移（+8）不按块对齐，因此每块先从对齐位置读到 mChunkA，再平移 8 字节到 mChunkB 写出。
+  回写原厂 boot：patch+64MiB+9 起 96MB → boot+0。
+  源偏移（64MiB+9）不按块对齐，因此每块先从对齐位置读到 mChunkA，再平移 SourcePad 字节到 mChunkB 写出。
 
   @param  AllowLocate  FALSE = 只用已缓存的 patch/boot，不重新枚举句柄
 **/
@@ -902,6 +809,10 @@ AutoReturnRestoreStockBoot (
   IN BOOLEAN        AllowLocate
   )
 {
+  if (mPermanentMenu) {
+    AutoReturnLog (L"Permanent menu mode: skip stock boot write\n");
+    return EFI_SUCCESS;
+  }
   AUTO_RETURN_PARTITION  *Boot;
   AUTO_RETURN_PARTITION  *Patch;
   EFI_STATUS             Status;
@@ -910,9 +821,6 @@ AutoReturnRestoreStockBoot (
   UINT64                 Offset;
   UINTN                  ChunkLen;
   UINTN                  ReadLen;
-  UINT64                 SumSrc;
-  UINT64                 SumDst;
-  UINTN                  Index;
 
   if (mStockBootRestored) {
     return EFI_SUCCESS;
@@ -923,8 +831,6 @@ AutoReturnRestoreStockBoot (
   }
 
   mStockBootRestoreRunning = TRUE;
-  SumSrc                   = 0;
-  SumDst                   = 0;
   Status                   = EFI_SUCCESS;
 
   AutoReturnLog (L"=== 回写原厂 boot（触发：%s）===\n", Reason);
@@ -941,10 +847,35 @@ AutoReturnRestoreStockBoot (
     goto Done;
   }
 
-  SourceStart = Patch->ByteOffset + AUTO_RETURN_STOCK_OFFSET + AUTO_RETURN_STOCK_MARKER_BYTES;   // patch+8
+  SourceStart = Patch->ByteOffset + AUTO_RETURN_STOCK_OFFSET + AUTO_RETURN_STOCK_MARKER_BYTES;
   SourcePad   = SourceStart % Patch->BlockIo->Media->BlockSize;
 
-  AutoReturnLog (L"源 patch+8 → 目标 boot+0，长度 0x%lx（分 %u 块）\n",
+  // Revalidate even when the partition handle was cached. The v2 marker
+  // rejects old 24 MiB backups; the full boot footer must also be present.
+  Status = AutoReturnReadBlocks (Patch->BlockIo,
+                                 Patch->ByteOffset + AUTO_RETURN_STOCK_OFFSET,
+                                 AUTO_RETURN_BLOCK_BYTES, mChunkA);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  if ((CompareMem (mChunkA, AUTO_RETURN_STOCK_MARKER, AUTO_RETURN_STOCK_MARKER_BYTES) != 0) ||
+      (CompareMem (mChunkA + AUTO_RETURN_STOCK_MARKER_BYTES, AUTO_RETURN_BOOT_MAGIC, 8) != 0)) {
+    Status = EFI_VOLUME_CORRUPTED;
+    goto Done;
+  }
+  Offset = SourceStart + AUTO_RETURN_STOCK_IMAGE_BYTES - 64;
+  Status = AutoReturnReadBlocks (Patch->BlockIo,
+                                 Offset - (Offset % Patch->BlockIo->Media->BlockSize),
+                                 Patch->BlockIo->Media->BlockSize, mChunkA);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
+  if (CompareMem (mChunkA + (Offset % Patch->BlockIo->Media->BlockSize), "AVBf", 4) != 0) {
+    Status = EFI_VOLUME_CORRUPTED;
+    goto Done;
+  }
+
+  AutoReturnLog (L"源 patch+64MiB+9 → 目标 boot+0，长度 0x%lx（分 %u 块）\n",
                  AUTO_RETURN_STOCK_IMAGE_BYTES,
                  (UINT64)((AUTO_RETURN_STOCK_IMAGE_BYTES + AUTO_RETURN_CHUNK_BYTES - 1) / AUTO_RETURN_CHUNK_BYTES));
 
@@ -968,9 +899,6 @@ AutoReturnRestoreStockBoot (
       goto Done;
     }
 
-    for (Index = 0; Index < ChunkLen; Index++) {
-      SumSrc += mChunkB[Index];
-    }
 
     if (((Offset / AUTO_RETURN_CHUNK_BYTES) % 16) == 0) {
       AutoReturnLog (L"…写回进度 0x%lx / 0x%lx\n", Offset, AUTO_RETURN_STOCK_IMAGE_BYTES);
@@ -978,32 +906,37 @@ AutoReturnRestoreStockBoot (
   }
 
   //
-  // 回读校验：boot 前 24MB 与写入数据逐块校验和比对
+  // Flush before readback, then compare all 96 MiB byte for byte.
   //
+  Status = Boot->BlockIo->FlushBlocks (Boot->BlockIo);
+  if (EFI_ERROR (Status)) {
+    goto Done;
+  }
   for (Offset = 0; Offset < AUTO_RETURN_STOCK_IMAGE_BYTES; Offset += AUTO_RETURN_CHUNK_BYTES) {
     ChunkLen = (UINTN)MIN ((UINT64)AUTO_RETURN_CHUNK_BYTES,
                            AUTO_RETURN_STOCK_IMAGE_BYTES - Offset);
 
+    ReadLen = (UINTN)ALIGN_VALUE ((UINT64)ChunkLen + SourcePad, Patch->BlockIo->Media->BlockSize);
+    Status = AutoReturnReadBlocks (Patch->BlockIo, SourceStart + Offset - SourcePad, ReadLen, mChunkA);
+    if (EFI_ERROR (Status)) {
+      goto Done;
+    }
+    CopyMem (mChunkB, mChunkA + SourcePad, ChunkLen);
     Status = AutoReturnReadBlocks (Boot->BlockIo, Boot->ByteOffset + Offset, ChunkLen, mChunkA);
     if (EFI_ERROR (Status)) {
       AutoReturnLog (L"回读 boot 失败（offset 0x%lx）：%r\n", Boot->ByteOffset + Offset, Status);
       goto Done;
     }
 
-    for (Index = 0; Index < ChunkLen; Index++) {
-      SumDst += mChunkA[Index];
+    if (CompareMem (mChunkA, mChunkB, ChunkLen) != 0) {
+      AutoReturnLog (L"boot readback mismatch at 0x%lx\n", Offset);
+      Status = EFI_VOLUME_CORRUPTED;
+      goto Done;
     }
   }
 
-  if (SumSrc != SumDst) {
-    AutoReturnLog (L"回读校验不一致：src=0x%lx dst=0x%lx（boot 内容可疑）\n", SumSrc, SumDst);
-    Status = EFI_VOLUME_CORRUPTED;
-    goto Done;
-  }
-
   mStockBootRestored = TRUE;
-  AutoReturnLog (L"回写完成并回读校验一致（校验和 0x%lx）：boot = 原厂镜像，复位即回 Android\n",
-                 SumDst);
+  AutoReturnLog (L"Full 96 MiB boot restore and bytewise readback verified. Android boot still requires device validation.\n");
   AutoReturnDiagRecord (AUTO_RETURN_DIAG_STAGE_RESTORE_DONE, EFI_SUCCESS);
   Status = EFI_SUCCESS;
 
@@ -1018,7 +951,7 @@ Done:
 }
 
 /**
-  截屏 dump：帧缓冲 → patch + 128MB（头 1 个块 + 像素）。
+  截屏 dump：帧缓冲 → patch + 192MB（头 1 个块 + 像素）。
 **/
 STATIC
 EFI_STATUS
@@ -1137,6 +1070,11 @@ AutoReturnTimeoutNotify (
     return;
   }
 
+  if (mPermanentMenu) {
+    AutoReturnLog (L"Permanent menu mode: ignore timeout reset\n");
+    return;
+  }
+
   mTimerFired = TRUE;
   AutoReturnLog (L"*** 180 秒定时器到期（%u 秒）：截屏 dump → 回写 → 复位 ***\n",
                  AUTO_RETURN_TIMEOUT_SECONDS);
@@ -1149,6 +1087,11 @@ AutoReturnTimeoutNotify (
   }
 
   AutoReturnEndIo (EntryTpl);
+
+  if (!mStockBootRestored) {
+    AutoReturnLog (L"Restore failed; refusing automatic reset to avoid a retry loop.\n");
+    return;
+  }
 
   AutoReturnDiagRecord (AUTO_RETURN_DIAG_STAGE_RESET_CALLED, EFI_SUCCESS);
   AutoReturnLog (L"ResetSystem(EfiResetWarm)\n");
@@ -1250,6 +1193,12 @@ AutoReturnDxeEntryPoint (
   EFI_STATUS  Status;
   EFI_TPL     EntryTpl;
 
+#ifdef MRR_PERMANENT_BOOT
+  // Permanent Linux build: retain the FV slot for layout compatibility, but
+  // never restore the stock Android boot image behind the user's back.
+  return EFI_SUCCESS;
+#endif
+
   //
   // 显式初始化状态（不依赖 BSS 零初始化）
   //
@@ -1265,8 +1214,13 @@ AutoReturnDxeEntryPoint (
   mReadyToBootEvent        = NULL;
   mBlockIoNotifyEvent      = NULL;
   mBlockIoRegistration     = NULL;
+#ifdef MRR_PERMANENT_MENU
+  mPermanentMenu            = TRUE;
+#else
+  mPermanentMenu            = FALSE;
+#endif
 
-  AutoReturnLog (L"AutoReturnDxe 入口：主路径=ReadyToBoot（dump+回写 patch+8→boot，不复位）、"
+  AutoReturnLog (L"AutoReturnDxe 入口：主路径=ReadyToBoot（dump+回写 patch+64MiB+9→boot，不复位）、"
                  L"兜底=%u 秒定时器、诊断块 patch+0x%lx\n",
                  AUTO_RETURN_TIMEOUT_SECONDS, AUTO_RETURN_DIAG_OFFSET);
   AutoReturnLog (L"patch 期望偏移 0x%lx（4K 扇区 %lu）、boot 期望偏移 0x%lx（4K 扇区 %lu）、"

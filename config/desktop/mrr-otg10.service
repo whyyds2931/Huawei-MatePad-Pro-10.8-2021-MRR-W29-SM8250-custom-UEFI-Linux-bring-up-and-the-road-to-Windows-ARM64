@@ -1,0 +1,11 @@
+[Unit]
+Description=MRR external OTG supply and one-shot candidate guard
+After=local-fs.target
+ConditionPathExists=/proc/device-tree/chosen/mrr,otg10
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mrr-otg10-start
+RemainAfterExit=yes
+TimeoutStartSec=30
+[Install]
+WantedBy=multi-user.target

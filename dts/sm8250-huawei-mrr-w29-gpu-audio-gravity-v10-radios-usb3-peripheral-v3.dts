@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * USB3 peripheral v3: one controlled change from usb-charge-safe-v2.
+ * Restore the QMP USB3 PHY and SS endpoint while retaining fixed peripheral
+ * mode and the known-good g_serial/charger path.  Type-C role switching stays
+ * disabled for this experiment.
+ */
+/dts-v1/;
+
+#include "sm8250-huawei-mrr-w29-gpu-audio-gravity-v10-radios-usb-charge-safe.dts"
+
+&usb_1 {
+	/* QMP supplies the PIPE clock; do not force the USB2 UTMI substitute. */
+	/delete-property/ qcom,select-utmi-as-pipe-clk;
+};
+
+&usb_1_dwc3 {
+	dr_mode = "peripheral";
+	/delete-property/ usb-role-switch;
+	maximum-speed = "super-speed-plus-gen2x1";
+	phys = <&usb_1_hsphy>, <&usb_1_qmpphy QMP_USB43DP_USB3_PHY>;
+	phy-names = "usb2-phy", "usb3-phy";
+};
+
+&usb_1_dwc3_ss_out {
+	remote-endpoint = <&usb_1_qmpphy_usb_ss_in>;
+};
+
+&usb_1_qmpphy {
+	status = "okay";
+	orientation-switch;
+};
+
+&usb_1_qmpphy_usb_ss_in {
+	remote-endpoint = <&usb_1_dwc3_ss_out>;
+};

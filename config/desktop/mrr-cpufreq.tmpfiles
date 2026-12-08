@@ -1,0 +1,6 @@
+# MRR-W29: the bring-up initramfs leaves every cpufreq policy on powersave
+# (300 MHz silver), which makes Plasma visibly laggy.  schedutil restores
+# normal frequency scaling; applied by systemd-tmpfiles at every boot.
+w /sys/devices/system/cpu/cpufreq/policy0/scaling_governor - - - - schedutil
+w /sys/devices/system/cpu/cpufreq/policy4/scaling_governor - - - - schedutil
+w /sys/devices/system/cpu/cpufreq/policy7/scaling_governor - - - - schedutil

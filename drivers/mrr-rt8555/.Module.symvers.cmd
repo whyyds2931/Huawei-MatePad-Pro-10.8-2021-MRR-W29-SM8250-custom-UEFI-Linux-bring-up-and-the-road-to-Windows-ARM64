@@ -1,0 +1,1 @@
+savedcmd_Module.symvers :=  /mnt/h/matepad-linux/out/kernel-v90-primary/scripts/mod/modpost -M         -W -o Module.symvers -T modules.order -i /mnt/h/matepad-linux/out/kernel-v90-primary/Module.symvers -e 

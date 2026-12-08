@@ -1,0 +1,42 @@
+#!/bin/bash
+# MRR-W29 Arch: bring up the speaker DAPM route.
+#
+# ASoC DPCM only discovers a backend by walking the DAPM graph from the
+# frontend widget, so MultiMedia1 -> PRIMARY_TDM_RX_0 must already be
+# connected when userspace opens the PCM.  With the switch off the open fails
+# with -EINVAL ("no backend DAIs enabled for MultiMedia1") and the speakers
+# stay silent.  There is no UCM profile for this machine, so set it here.
+#
+# Select by control name, not numid: the card gains and loses controls with
+# the module set, and a stale numid silently toggles the wrong backend.
+set -u
+
+CARD=0
+
+# The card only exists once mrr-radio-audio.service has loaded the SPDIF dummy
+# codec, so wait for the control node instead of failing the boot.
+for _ in $(seq 1 450); do
+    [ -e "/dev/snd/controlC${CARD}" ] && break
+    sleep 0.2
+done
+if [ ! -e "/dev/snd/controlC${CARD}" ]; then
+    echo "mrr-audio-route: no controlC${CARD}, card never registered" >&2
+    exit 0
+fi
+
+ROUTE='PRIMARY_TDM_RX_0 Audio Mixer MultiMedia1'
+if amixer -c "$CARD" sset "$ROUTE" on >/dev/null 2>&1; then
+    echo "mrr-audio-route: $ROUTE = on"
+else
+    # Older cards only expose the mixer through its numeric id.
+    if amixer -c "$CARD" cset numid=184 1 >/dev/null 2>&1; then
+        echo "mrr-audio-route: numid=184 = on (name lookup failed)"
+    else
+        echo "mrr-audio-route: cannot set '$ROUTE'" >&2
+        exit 0
+    fi
+fi
+
+# Keep the setting in the saved state so a hand-run `alsactl restore` and the
+# stock Arch state agree with what the service just did.
+alsactl store "$CARD" >/dev/null 2>&1 || true

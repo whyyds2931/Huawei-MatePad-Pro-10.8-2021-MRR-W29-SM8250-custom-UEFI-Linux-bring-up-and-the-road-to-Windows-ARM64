@@ -1,0 +1,11 @@
+[Unit]
+Description=MRR RT8979 external BC1.2 detector current policy
+After=mrr-charger.service
+ConditionPathExists=/dev/i2c-15
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/mrr-rt8979-detector
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

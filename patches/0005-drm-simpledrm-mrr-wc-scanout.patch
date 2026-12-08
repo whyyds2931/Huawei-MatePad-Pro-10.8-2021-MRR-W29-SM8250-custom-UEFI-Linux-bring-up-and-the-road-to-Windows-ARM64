@@ -1,0 +1,36 @@
+From: MatePad Linux bring-up <noreply@example.invalid>
+Subject: [PATCH] drm/simpledrm: use WC buffers for MRR-W29 GPU sharing
+
+MRR-W29 uses simpledrm for firmware scanout and a separate, non-coherent
+Adreno renderer through Mesa KMSRO. Cached shmem scanout mappings retain
+old pixels after GPU writes. Limit WC allocation to this bring-up board;
+do not change the generic shmem allocator or other simpledrm platforms.
+
+--- a/drivers/gpu/drm/sysfb/simpledrm.c
++++ b/drivers/gpu/drm/sysfb/simpledrm.c
+@@ -821,8 +821,25 @@
+ 
+ DEFINE_DRM_GEM_FOPS(simpledrm_fops);
+ 
++static struct drm_gem_object *simpledrm_gem_create_object(struct drm_device *dev,
++                                                       size_t size)
++{
++	struct drm_gem_shmem_object *shmem;
++
++	shmem = kzalloc(sizeof(*shmem), GFP_KERNEL);
++	if (!shmem)
++		return ERR_PTR(-ENOMEM);
++
++	/* KMSRO shares these buffers with the non-coherent Adreno GPU. */
++	if (of_machine_is_compatible("huawei,mrr-w29-va"))
++		shmem->map_wc = true;
++
++	return &shmem->base;
++}
++
+ static struct drm_driver simpledrm_driver = {
+ 	DRM_GEM_SHMEM_DRIVER_OPS,
++	.gem_create_object	= simpledrm_gem_create_object,
+ 	DRM_FBDEV_SHMEM_DRIVER_OPS,
+ 	.name			= DRIVER_NAME,
+ 	.desc			= DRIVER_DESC,

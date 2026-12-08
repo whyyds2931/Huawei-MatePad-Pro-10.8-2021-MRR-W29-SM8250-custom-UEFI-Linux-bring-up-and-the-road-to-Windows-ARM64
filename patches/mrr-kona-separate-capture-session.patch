@@ -1,0 +1,55 @@
+--- a/sound/soc/qcom/mrr-kona.c
++++ b/sound/soc/qcom/mrr-kona.c
+@@ -36,7 +36,7 @@
+ 
+ static const struct snd_soc_dapm_route mrr_kona_static_routes[] = {
+ 	/* Keep the capture FE connected when no UCM mixer is present. */
+-	{ "MultiMedia1 Capture", NULL, "TX_CODEC_DMA_TX_3" },
++	{ "MultiMedia2 Capture", NULL, "TX_CODEC_DMA_TX_3" },
+ };
+ 
+ static int mrr_kona_snd_init(struct snd_soc_pcm_runtime *rtd)
+@@ -303,19 +303,13 @@
+ 			link->ops = &mrr_kona_be_ops;
+ 		} else {
+ 			link->ops = &mrr_kona_fe_ops;
+-			/*
+-			 * Each q6asm front-end DAI exposes both playback and capture on
+-			 * the same ASM session (session = DAI id + 1).  When userspace
+-			 * (the WirePlumber pro-audio profile) opens the capture side of
+-			 * MultiMediaN concurrently with playback, the second establish of
+-			 * that shared session fails with ADSP_EALREADY: q6asm_open_write()
+-			 * returns -22 and the playback stream never receives data, while
+-			 * the TDM backend and SmartPA still "start successfully".  The
+-			 * speakers therefore stay silent.  Restrict the front-ends to
+-			 * playback so a single clean ASM session is used until the shared
+-			 * playback/capture session handling is reworked.
++			/* Separate DSP sessions: MM1 playback, MM2 capture.
++			 * Never expose both directions of a single q6asm session.
+ 			 */
+-			link->playback_only = 1;
++			if (link->id == MSM_FRONTEND_DAI_MULTIMEDIA2)
++				link->capture_only = 1;
++			else
++				link->playback_only = 1;
+ 		}
+ 	}
+ }
+@@ -323,7 +317,7 @@
+ /*
+  * The stock W29 userspace has no UCM profile.  The WCD938x capture graph is
+  * therefore left with all ADC/TX-macro DAPM switches at zero after probe,
+- * which lets MultiMedia1 start but produces no period interrupts.  Select the
++ * which lets MultiMedia2 start but produces no period interrupts.  Select the
+  * four analogue ADCs and connect them to AIF1 capture once the card controls
+  * exist.  Calling the normal kcontrol put callbacks keeps the codec and TX
+  * macro register/state programming identical to an ordinary mixer operation.
+@@ -457,7 +451,7 @@
+ 	/*
+ 	 * qcom_snd_parse_of() owns the DT audio-routing array. Append the
+ 	 * capture FE->BE route instead of replacing those codec routes. The
+-	 * stock userspace has no UCM profile to set MultiMedia1's mixer, so
++	 * stock userspace has no UCM profile to set MultiMedia2's mixer, so
+ 	 * without this route DPCM rejects HW_PARAMS with no backend enabled.
+ 	 */
+ 	{
