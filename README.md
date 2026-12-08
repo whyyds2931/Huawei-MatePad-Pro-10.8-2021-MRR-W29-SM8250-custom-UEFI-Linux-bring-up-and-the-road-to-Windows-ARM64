@@ -2,6 +2,8 @@
 >
 > **要刷机 / 要最终版本**：[`release/README.md`](release/README.md) — 两套发布包（当前真机在跑的那份 + v12 基线）、SHA-256、成对刷入命令。`out/` 里是构建现场，`release/` 才是归档。
 >
+> **直接下镜像**：[Releases](https://github.com/whyyds2931/Huawei-MatePad-Pro-10.8-2021-MRR-W29-SM8250-custom-UEFI-Linux-bring-up-and-the-road-to-Windows-ARM64/releases) — `final-20261205`（真机当前系统）/ `v12-20261130`（v12 基线 + 匹配 vbmeta）。镜像含厂商 blob，不进 git，只走 release 附件。
+>
 > **根目录怎么组织的**：[`docs/cleanup-20261208.md`](docs/cleanup-20261208.md) — 哪些目录是关键信息、哪些是构建现场、哪些收进了 `attic/`。
 
 > 2026-11-26 显示链路收口：屏幕**不是** simpledrm 转发，是原生 AUO OTM1901A

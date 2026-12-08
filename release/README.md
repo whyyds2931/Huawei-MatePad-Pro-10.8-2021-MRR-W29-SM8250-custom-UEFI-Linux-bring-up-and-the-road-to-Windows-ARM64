@@ -12,6 +12,17 @@
 
 两份都只写 `recovery` / `recovery_vbmeta`，**不动 super / userdata / boot / patch**。
 
+## 1.1 在线下载（GitHub Releases）
+
+镜像不进 git（内含 adsp/slpi/cdsp 等厂商 blob），以 release 附件形式分发，仓库里只留 `SHA256SUMS` 与 `STATUS.txt`：
+
+| Release | 附件 |
+| --- | --- |
+| [`final-20261205`](https://github.com/whyyds2931/Huawei-MatePad-Pro-10.8-2021-MRR-W29-SM8250-custom-UEFI-Linux-bring-up-and-the-road-to-Windows-ARM64/releases/tag/final-20261205) | `recovery-v12-geometry-userdata.img` + `SHA256SUMS` |
+| [`v12-20261130`](https://github.com/whyyds2931/Huawei-MatePad-Pro-10.8-2021-MRR-W29-SM8250-custom-UEFI-Linux-bring-up-and-the-road-to-Windows-ARM64/releases/tag/v12-20261130) | `recovery-consolidated-v12-usb-dual-probe60.img`、`recovery_vbmeta-…-unlocked.img`、`SHA256SUMS` |
+
+直链前缀：`https://github.com/whyyds2931/Huawei-MatePad-Pro-10.8-2021-MRR-W29-SM8250-custom-UEFI-Linux-bring-up-and-the-road-to-Windows-ARM64/releases/download/<tag>/<文件名>`
+
 ## 2. 校验
 
 ```bash
