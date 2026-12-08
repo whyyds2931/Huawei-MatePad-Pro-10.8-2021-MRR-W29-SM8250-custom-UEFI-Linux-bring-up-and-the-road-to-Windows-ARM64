@@ -2,6 +2,10 @@
 
 > 这份索引回答三个问题：**现在真机是什么状态**、**哪个文档能信**、**哪些结论已经被推翻**。
 > 只做归类与标注，**没有移动或删除任何文件**。后续归档动作见第 6 节。
+>
+> **2026-12-08 更新**：最终版本已收进 `release/`（两套包 + 哈希 + 刷入说明），根目录散落物收进
+> `attic/`，构建现场（`out/`、`logs/`、`.scratch/`）原位保留。动作清单见
+> [`cleanup-20261208.md`](cleanup-20261208.md)。
 
 ---
 
@@ -9,7 +13,15 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| `docs/arch-latest-progress-20261127.md` | **最新全量刷机状态**：`arch-flash-latest-mic4-arch-uuidfix` 已刷 recovery，systemd / Arch root / GT7382 touch / NetworkManager / 音频 / 背光 / OTG 全绿，0 失败单元 |
+| `docs/storage-v1-implementation-20261206.md` | **已部署：20 GiB 根镜像＋动态扩容**。两轮 Linux/鸿蒙往返和数据校验通过；next-boot 自动排队已启用，空间不足时计划下次启动 +4 GiB，不自动重启；含离线备份和系统切换记录 |
+| `docs/dynamic-storage-coexistence-20261206.md` | 存储设计 v2 档案与 P0–P6 验收目标；真实接口、代码和完成范围以实施记录为准 |
+| `docs/firefox-resize-investigation-20261206.md` | **Firefox 缩放未修好**：原生合成和刷新同步实验均已撤回；已复现真实交互缩放停顿，继续定位 GTK 外框与浏览器画面同步 |
+| `docs/resize-lag-fix-20261205.md` | **最新缩放卡顿修复（用户已确认）**：定位 Darkly 应用控件绘制开销，在线切到 Breeze 后原 Dolphin 尺寸更新约 4.9→32 次/秒；用户确认明显流畅、拖影基本消失，附备份与回退 |
+| `docs/restore-latest-20261205.md` | **最新恢复状态**：v12 内核/DTB 配合 12 月 1 日实际 rootfs 导出恢复；COM30，原桌面与触摸已由用户确认 |
+| `docs/consolidated-v12-usb-20261130.md` | **当前真机最新稳定版**：v12 已刷入；DWC3 dual-role、Type-C、role-switch、xHCI、COM27 与 MSM DSI/Plasma 同时正常，自动守卫 `udc=1 dsi=1 plasma=1` 通过，用户现场确认 USB 已修好；未追加鼠标/U盘测试矩阵 |
+| `docs/consolidated-v9-v11-20261129.md` | v9-v11 演进记录：v9 离线 ext4 修复；v10 稳定回退基线；v11 dual-role 成立但因 10 秒 deferred-probe 截止导致 MSM DPU `-110` 黑屏，已被 v12 修复并取代 |
+| `docs/consolidated-v8-20261129.md` | v8 硬件整合基线：COM27、F2FS r9、Arch/Plasma、GT7382、Primary TDM/四 SmartPA、双 RT8555 全部实机通过，systemd running / 0 failed；其功能由 v9/v10 继承 |
+| `docs/arch-latest-progress-20261127.md` | **Arch 全量进度主线**：当前已推进到 consolidated-v12，保留 ext4、音频、麦克风、触摸、背光、网络和传感器基线，并完成 USB dual-role 与显示竞态修复 |
 | `docs/current-latest-otg10-20261125.md` | 运行时 OTG/USB 现状（今天仍在更新） |
 | `docs/mrr-config-snapshot-20261127.md` | 触控 / GPU devfreq / 调度的配置快照与定案 |
 | `docs/display-panel-otm1901a-verified.md` | 显示链路收口：原生 OTM1901A 双 DSI，不是 simpledrm 转发 |
@@ -17,6 +29,8 @@
 | `docs/restore-procedure.md` | 出问题时的唯一恢复流程（v2，启动链在 recovery FIT 里） |
 | `docs/auto-brightness-20261127.md` | **自动亮度已启用**：SEE ALS → 用户态守护进程 → PowerDevil，登录即自启（v3） |
 | `docs/camera-bringup-20261128.md` | **相机（CAMSS）现状与计划**：camss 被 bringup 层关掉、驱动未编、接线圈参抄错、icc 硬依赖；厂商真值与 v-cam1 计划 |
+| `docs/consolidated-v2-20261129.md` | **整合版 consolidated-v2（权威）**：相机 DTB 移植到全绿基线 + 内核配置三项回 golden（SMB5/FASTRPC/F2FS）+ initramfs 用 golden 的 blank-support 背光模块 + 触摸总线补回 400 kHz，`out/arch-flash-consolidated-v2/`。附带熄屏/休眠等 rootfs 侧项的归属表 |
+| `docs/consolidated-v1-20261129.md` | 整合版 v1（**已被 v2 取代**）：DTB 方向对，但 3 处载荷选择错误——复用相机线 initramfs（旧背光模块，熄屏不灭）、背光参数名 `max_level` vs `brightness_limit` 不匹配、内核配置只补了 SMB5 而漏了 FASTRPC/F2FS |
 
 其余文档都是**过程记录**，可以按主题查，但不要拿它当"当前状态"。
 
@@ -28,7 +42,7 @@
 
 | # | 家族 | 当前权威 | 状态 | 历史/作废 |
 | --- | --- | --- | --- | --- |
-| A | 启动链 UEFI / EDK2 / SimpleInit | `docs/uefi-port-notes.md`（坑全集，接手必读）、`edk2-src/` | 在役（已稳定） | `uefi-menu-validation.md`、`recovery-audit-2026-11-10.md`、`recovery-failure-log.md`、`no-return-menu-desktop-fix.md` |
+| A | 启动链 UEFI / EDK2 / SimpleInit | `docs/uefi-line-standalone.md`（剥离后唯一入口：原理/结构/坑/边界）、`docs/uefi-port-notes.md`（坑全集）、`edk2-src/` | **历史/备选**（当前启动链＝recovery FIT，见 `restore-procedure.md`；本线只作 Windows ARM64 前置保留） | `uefi-menu-validation.md`、`recovery-audit-2026-11-10.md`、`recovery-failure-log.md`、`no-return-menu-desktop-fix.md` |
 | B | 存储/分区/刷写/恢复 | `docs/restore-procedure.md`、`docs/backup-before-super-flash-20261126.md`、`docs/avb-disable.md`、`docs/rekey-arch-fit.md`、`docs/userdata-r8-uuid-fix-20261127.md` | 在役 | `linux-storage-validation.md`（含已弃用 24MiB 方案）、`port-loss-after-super-20261126.md`（结论未定） |
 | C | Arch Linux 主线 | `docs/arch-latest-progress-20261127.md`、`docs/arch-real-device-verification.md`、`docs/image-drift-bake-20261127.md` | **在役（主线）** | `arch-phase1-implementation.md`（11-19 离线阶段） |
 | D | 显示链路 | `docs/display-panel-otm1901a-verified.md`、`docs/display-sleepfix1-result.md`、`docs/apr-dsi-probe-warnings-20261126.md` | 已收口 | `gpu-trails-issue.md`、`gpu-desktop-validation.md`、`gpu-v23-validation.md`（前提失效，留作证据） |
@@ -41,7 +55,7 @@
 | K | 桌面 / 交互 / 稳定性 | `docs/touch-first-desktop-20261126.md`、`docs/desktop-beautify-20261126.md`、`docs/systemmonitor-fix-20261126.md`、`docs/lockscreen-regression-20261126.md`、`docs/sddm-vt-conflict-fix-20261126.md` | 在役 | `desktop-freeze-fix-20261125.md`（自述 Superseded）、`freeze-slpi-audit-20261126.md`、`current-issues-20261122.md` |
 | L | Alpine 旧主线（×） | — | **已废弃** | `stable-v1-driver-summary.md`、`stable-v2-driver-audit.md`、`userdata-mount-fallback.md`、`linux-storage-validation.md`、`out/desktop-v2`、`out/desktop-v3` |
 | M | 视频硬解 | `docs/video-decode-hw-bringup-20261127.md` | **已跑通且稳定**（1080p≈414fps / 13.8x，720p≈600fps；24 次全片无崩、帧数全齐）；根因是 EOS 空包 `packet_buffer=0xdeadb000` 触发固件断言，改 0 即解 | `video-decode-probe-20261126.md`（"不能硬解"已被推翻） |
-| N | 相机 CAMSS | `docs/camera-bringup-20261128.md`、厂商真值 `docs/vendor/kona-camera-sensor-mrr.dtsi` | **起步**（DTS 已按厂商改正，内核未编译/未刷机验证） | 无（此前无相机尝试记录） |
+| N | 相机 CAMSS | `docs/camera-bringup-20261128.md`、`docs/consolidated-v1-20261129.md`、厂商真值 `docs/vendor/kona-camera-sensor-mrr.dtsi` | **已出图，预览可跑（2026-11-29 12:32）**：后摄 S5K3L6（`/dev/video0`，4208x3120 SBGGR10，16,423,680 B/帧）+ 前摄 Hi846（`/dev/video6`，1280x720，1,152,000 B/帧）均能稳定出帧；`/root/cam-switch.sh front\|rear` 一条命令切换，冷启动与多轮往返全通过；`/root/prev.sh rear\|front` 用 waylandsink 全屏实时预览（后 25 fps / 前 82–90 fps）。**仍未收口**：后摄靠「PHY 上电后再 `cam-setup.sh` 复位一次」+ 驱动 `no_pm` 的临时顺序，未做进 `power_on`/`s_stream`；无真正 AE/AWB、后摄偏蓝、test pattern 未生效；前摄未限帧 | 根因已定：`0x0100` 是 8 位寄存器被 16 位写（§21）、`pBAA` 按 MIPI RAW10 解包（§22）；TITAN_TOP_GDSC / camcc PLL2 / CCI autosuspend 见 §22.25–22.27 |
 
 ---
 
@@ -88,6 +102,7 @@
 ### A. 启动链 / 总纲
 | 文档 | 状态 | 一句话 |
 | --- | --- | --- |
+| `uefi-line-standalone.md` | **权威·剥离** | UEFI 线的原理/结构/踩坑全集/与 recovery 线边界（2026-11-28） |
 | `uefi-port-notes.md` | 历史·必读 | §1–21 全部坑与根因，接手先读 |
 | `uefi-menu-validation.md` | 历史 | v18 按键驱动、模拟输入验证 |
 | `recovery-audit-2026-11-10.md` | 历史 | 回退审查、96MiB boot 校验 |
@@ -223,11 +238,11 @@
 
 ---
 
-## 5. 体积现状（只统计，不动手）
+## 5. 体积现状（2026-11-30 清理后）
 
 | 位置 | 体积 | 文件数 | 说明 |
 | --- | --- | --- | --- |
-| `out/` | **41.4 GB** | 183,415 | 160 个版本目录；其中 `arch-flash-*` **72 个、14.4 GB**，单个约 211 MB |
+| `out/` | **18.4 GB** | 177,165 | 58 个版本目录；`arch-flash-*` 只剩 2 个（v12 发布包 + v11 构建基线） |
 | `out/arch-v1` | 7.2 GB | 26 | 当前 rootfs / 镜像产物，**保留** |
 | `out/kernel-v90-primary` | 1.9 GB | 25,451 | 内核构建树，**保留**（增量编译依赖） |
 | `out/opensource` | 1.8 GB | 145,386 | 华为开源包解包，**保留**（查资料） |
@@ -235,14 +250,16 @@
 | 根目录 `QCTool_ParReadback_*` | 16.5 GB | 177 | 一次 QCN 回读，**可归档** |
 | 根目录 `*.7z` 线刷救砖包 | 4.9 GB | 1 | 救砖底线，**必须保留** |
 | 根目录 `MRR-W29-W39_...opensource.tar.gz` | 553 MB | 1 | 原厂开源包，保留 |
-| `.scratch/` | 1.7 GB | 3,858 | 根目录散文件 **1,796 个**；`i2c400-v2` 675 MB、`i2c400` 279 MB、`www` 198 MB |
+| `.scratch/` | 2.2 GB | 7,793 | 根目录散文件 **1,796 个**；`i2c400-v2` 675 MB、`i2c400` 279 MB |
 | `linux/` | 1.9 GB | 101,327 | 内核源码 |
 | `build/` | 440 MB | 42,946 | 构建中间物 |
 | `.tmp-mesa` / `.venv` / `tools` / `rea-install` | 281 / 28 / 518 / 221 MB | — | 工具链，保留 |
 
+> 2026-11-30 的实际删除清单、v12 镜像补全与增量编译校验，见 `docs/cleanup-20261130.md`。
+
 ---
 
-## 6. 归档方案（等确认后再执行，**不删除**）
+## 6. 归档方案（2026-11-30 已执行"删旧留新"部分）
 
 原则：**先按"证据价值"分级，再按"可重建性"分级**。凡是能一条命令重建的（构建中间物、重复的内核拷贝），才允许清；凡是真机取回的证据（dmesg、寄存器快照、截图、logs），一律进 archive。
 

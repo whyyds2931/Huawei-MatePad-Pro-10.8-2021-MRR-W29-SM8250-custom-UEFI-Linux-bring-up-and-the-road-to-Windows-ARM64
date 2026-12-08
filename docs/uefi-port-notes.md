@@ -1,5 +1,8 @@
 # Huawei MatePad Pro 10.8" 2021 (mrr-w29 / SM8250-AC) — edk2 UEFI 移植笔记
 
+> 状态：历史（当前启动链已切到 recovery FIT）。剥离后的唯一入口见
+> [`uefi-line-standalone.md`](uefi-line-standalone.md)，本文保留原始过程与逐条证据。
+
 最后更新：2026-08-07
 
 ## 一、当前进度摘要
@@ -608,8 +611,8 @@ boot.configs.alpine.extra.pass_kernel_fdt_as_dtb = true
 **blob 布局**（patch 分区，绝对偏移 0x2E200000 ✓）：
 | patch 内偏移 | 内容 |
 |---|---|
-| 0 .. 32MB | **ESP**（FAT32 镜像 esp7，含 /linux/Image + initrd + simpleinit.uefi.conf）|
-| **+32MB** | **STOCKBOOT blob** = `"STOCKBOOT"`(9B) + 原厂 boot 前 (24MB-9) 字节 ✓ |
+| 0 .. 64MB | **ESP**（FAT32 镜像，含 /linux/Image + initrd + simpleinit.uefi.conf）|
+| **+64MB** | **STOCKBOOT blob** = `"STOCKBOOT"`(9B) + 原厂 boot 前 (24MB-9) 字节 ✓ |
 | +128MB | fb dump 区（FBDUMP01 ✓ 驱动用）|
 | +0x8FC0000 | 诊断块（best-effort，实测常为空 ✗ 不影响功能）|
 
@@ -618,7 +621,7 @@ boot.configs.alpine.extra.pass_kernel_fdt_as_dtb = true
 adb push payload → su dd of=/dev/block/by-name/boot ✓(0.03s)
 adb reboot ✓
 payload → SimpleInit → Alpine Linux ✓
-AutoReturnDxe(entry) → 读 patch+32MB blob → 写回 boot ✓
+AutoReturnDxe(entry) → 读 patch+64MB blob → 写回 boot ✓
 长按电源强制重启 → ★ Android ✓★
 adb+su dd if=/dev/block/by-name/reserved1 → 读日志 ✓(0.07s)
 ```
