@@ -1,0 +1,71 @@
+# ---------------------------------------------------------------
+# 仓库只放：设备树 / 配置 / 驱动源码 / EDK2 源码 / 构建脚本 / 文档
+# 构建现场、真机 root 暂存树、原厂专有固件一律不入库
+# ---------------------------------------------------------------
+
+# 内核源码、构建输出与中间物
+linux/
+out/
+build/
+*.o
+*.a
+*.ko
+*.mod
+*.mod.c
+modules.order
+Module.symvers
+*.pyc
+__pycache__/
+
+# 原厂固件与暂存目录（仓库不提交任何专有 blob）
+firmware/staged/
+firmware/firmware/
+firmware/out/
+
+# 工具链与临时安装
+tools/
+rea-install/
+/port/
+/tmp/
+
+# 构建现场与过程证据
+/logs/
+/.scratch/
+/.venv/
+/.workbuddy/
+
+# 真机 root 的暂存树（设备端内容，属于产物不是源码）
+/bin/
+/etc/
+/usr/
+/sbin/
+/lib/
+/var/
+/run/
+/media/
+/odm/
+/vendor/
+/dev/
+/proc/
+/sys/
+/mnt/
+/opt/
+/srv/
+/root/
+/home/
+/Users/
+
+# 不可再生的原厂资料与设备 dump
+/QCTool_ParReadback_*/
+/*.7z
+/MRR-W29-W39_*.tar.gz
+/flash-kit-*/
+/flash-kit-*.zip
+/attic/root-artifacts/
+/attic/diag-scratch/
+/attic/misc/
+/release/*/*.img
+
+# 本机路径与设备序列号
+/edl_config.json
+/kernel.config
