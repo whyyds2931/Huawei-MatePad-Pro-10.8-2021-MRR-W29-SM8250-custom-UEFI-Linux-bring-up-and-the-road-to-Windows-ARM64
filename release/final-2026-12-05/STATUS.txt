@@ -1,0 +1,3 @@
+v12 kernel and DTB unchanged; UUID-auto ramdisk with geometry-locked userdata F2FS module.
+c6e6a64fa7c215bb2e8e5caa54e4033fe67dc801188d750f508368cd449ab2ec  recovery-v12-geometry-userdata.img
+9597c540a194f13e8f17fe34e927dc84e52b62fa98a0946146d518309f31a813  f2fs_mrr_userdata.ko

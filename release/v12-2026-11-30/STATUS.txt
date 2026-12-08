@@ -1,0 +1,10 @@
+MRR-W29 consolidated v12 USB dual-role probe60 candidate
+Base: v11 dual-role kernel lineage, v10 DT, v9 fsck ramdisk.
+Kernel delta from v11: deferred-probe timeout 10 -> 60 seconds.
+Required runtime gate: COM/UDC, card*-DSI-1 connected, Plasma/KWin.
+kernel 7e9947b9c92031039df613a5fad92e86558bdd76fbcc3d4cba9d395979c22df6
+ramdisk 1865fe4bbf1032e5c9359f537cca124cf60d8cc94e4d46cac505d7712f7f3e73
+dtb 6f6c6a4cc495f4eddff56a776584745f8671bd48994b9459a34ee67306ff7db1
+No super, userdata, patch or boot partition writes.
+f178361099ab187321f8678554ca29507a440f9805fcdfa31763318a81518f64  recovery-consolidated-v12-usb-dual-probe60.img
+fa71290ab285fb1694bb6e6fe860e11861c305d97b391037c18c425e18540d58  recovery_vbmeta-consolidated-v12-usb-dual-probe60-unlocked.img
